@@ -108,6 +108,7 @@ export function NumericSettingControl({
   inputId,
   wheelOnHover = false,
   showUnsetSlider = false,
+  unsetPlaceholder,
 }: {
   setting: Pick<RetailServerSetting, 'key' | 'label' | 'type' | 'value' | 'valid'> & { min?: number; max?: number }
   value: string
@@ -117,6 +118,7 @@ export function NumericSettingControl({
   inputId?: string
   wheelOnHover?: boolean
   showUnsetSlider?: boolean
+  unsetPlaceholder?: string
 }) {
   const sliderMin = setting.min ?? (setting.type === 'float' ? FLOAT_SLIDER_MIN : INTEGER_SLIDER_MIN)
   const sliderMax = setting.max ?? Math.max(sliderMin + 1, setting.key === 'CraftingTimeMultiplier' ? 5 : NUMERIC_SLIDER_MAX)
@@ -200,6 +202,7 @@ export function NumericSettingControl({
         data-settings-fine-wheel="true"
         inputMode={setting.type === 'int' ? 'numeric' : 'decimal'}
         step={inputStep}
+        placeholder={unsetPlaceholder}
         value={value}
         onChange={event => onChange(event.target.value)}
         onBlur={onCommit}

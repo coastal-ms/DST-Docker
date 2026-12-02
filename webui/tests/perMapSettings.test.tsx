@@ -55,6 +55,23 @@ describe('Per-map settings', () => {
     const writes=vi.mocked(api).mock.calls.filter(([,options])=>options?.method==='PUT')
     expect(JSON.parse(String(writes[0][1]?.body))).toMatchObject({target:'global',updates:{GatheringAmount:'1.5'},inherit:false})
   })
+  it('shows unset game defaults without creating pending writes', async () => {
+    vi.mocked(api).mockResolvedValue({
+      ...snapshot('global'),
+      fields: [
+        { ...snapshot().fields[0], value: '' },
+        { id: 'FiefdomLimit', key: 'FiefdomLimit', label: 'Maximum Sub-Fief Amount', type: 'int', value: '', editable: true },
+        { id: 'bOverrideFiefdomMapLimits', key: 'bOverrideFiefdomMapLimits', label: 'Override Per-Map Sub-Fief Limits', type: 'bool', value: '', editable: true },
+      ],
+    } as never)
+    render(<PerMapSettings />)
+    expect(await screen.findByLabelText('Gathering Amount')).toHaveAttribute('placeholder', '1.000000')
+    expect(screen.getByLabelText('Maximum Sub-Fief Amount')).toHaveAttribute('placeholder', '3')
+    const select = screen.getByLabelText('Override Per-Map Sub-Fief Limits') as HTMLSelectElement
+    expect(select.selectedOptions[0]).toHaveTextContent('Game default (Disabled)')
+    expect(screen.getByRole('button', { name: /Save global defaults/ })).toBeDisabled()
+    expect(vi.mocked(api).mock.calls.every(([, options]) => options?.method !== 'PUT')).toBe(true)
+  })
   it('uses sliders and consumes wheel steps without losing decimal precision', async () => {
     setup(); render(<PerMapSettings initialTarget="8" />)
     const input=await screen.findByLabelText('Gathering Amount')
