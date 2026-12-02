@@ -16,7 +16,7 @@ from connection_services import queue_spec
 from engine import EngineError
 from game_plan import plan_world
 from scale_protocol import native_director_ini,classic_automatic_maps
-from world_template import read_template
+from world_template import merge_instancing_modes,read_template
 
 TERMINAL={'completed','rolled-back','failed-preflight'}
 
@@ -148,7 +148,7 @@ class NativeUpdate:
         credentials=self.m.read_credentials(self.s)
         specs={name:queue_spec(name,plan,template,credentials['tls']) for name in ('rmq-admin','rmq-game')}
         specs.update(service_specs(plan,template,credentials))
-        source=self.run['previous']['directorIni']
+        source=merge_instancing_modes(self.run['previous']['directorIni'],template.get('mapInstancingModes',{}))
         ini=native_director_ini(source,plan,self.s.get('manualPins'))
         specs['director']['files']['Tools/Battlegroups/Director/BattlegroupDirector/director_config.ini']['data']=ini
         bridge=self.e.request('GET','/networks/'+plan['network'])['IPAM']['Config'][0]['Gateway']

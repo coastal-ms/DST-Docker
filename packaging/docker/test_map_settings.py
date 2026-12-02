@@ -124,9 +124,17 @@ class ManagerMapSettingsTests(unittest.TestCase):
         with patch.object(manager,'project_state',return_value=state),patch.object(manager,'settings_request') as request:
             for target in ('2','3','9'):
                 for action in ('map-settings.read','map-settings.write'):
-                    with self.assertRaisesRegex(ValueError,'only to Hagga and Deep Desert'):
+                    with self.assertRaisesRegex(ValueError,'only to Hagga Basin, Polar Sink, and Deep Desert'):
                         manager.dispatch({'action':action,'target':target,'file':'server'},Mock())
             request.assert_not_called()
+
+    def test_polar_sink_partition_accepts_custom_server_settings(self):
+        state = {'id': 'a'*32, 'worldPlan': {'games': [{'partition': 8, 'map': 'PolarCap_1'}]}}
+        with patch.object(manager, 'project_state', return_value=state),              patch.object(manager, 'settings_request', return_value={'overridden': True, 'changed': True}) as request,              patch.object(manager, 'save'):
+            for action in ('map-settings.read', 'map-settings.write'):
+                result = manager.dispatch({'action': action, 'target': '8', 'file': 'server'}, Mock())
+                self.assertTrue(result['adapterReady'])
+                self.assertEqual(request.call_args.args[2]['action'], action.replace('map-settings', 'maps'))
 
     def test_global_target_uses_existing_global_read_and_guarded_write(self):
         state={'id':'a'*32,'worldPlan':{'games':[]}}

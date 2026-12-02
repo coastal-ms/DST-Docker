@@ -170,7 +170,7 @@ ORDER BY COALESCE(NULLIF(pa.actor_name, ''), a.class), a.id;
         $duplicateOwners = @($owners | Group-Object player_id | Where-Object Count -gt 1)
         $short = ConvertTo-DuneVehicleShortClass ([string]$row['class'])
         $subtypes = @($catalog.vehicles | Where-Object {
-            (ConvertTo-DuneVehicleShortClass ([string]$_.className)) -eq $short
+            $_.className -and (ConvertTo-DuneVehicleShortClass ([string]$_.className)) -eq $short
         })
         $recoveryCount = [int](ConvertTo-DuneInt $row['recovery_count'])
         $cargoHolds = [int](ConvertTo-DuneInt $row['cargo_hold_count'])
@@ -447,6 +447,7 @@ function Get-DuneVehicleIntegrityLive {
     [void](Get-DuneVehicleHostScope -Ip $Ip)
     $sql = @"
 SELECT vm.id::text AS module_id, vm.template_id,
+       to_jsonb(vm)->>'quality_level' AS quality_level,
        vm.stats->'FVehicleModuleDurabilityStats'->1->>'CurrentDurability' AS current_durability,
        vm.stats->'FVehicleModuleDurabilityStats'->1->>'MaxDurability' AS max_durability,
        vm.stats->'FVehicleModuleDurabilityStats'->1->>'DecayedMaxDurability' AS decayed_max_durability
@@ -462,13 +463,20 @@ LIMIT 501;
     $rows = ConvertTo-DuneRowMaps -Result $result
     if ($rows.Count -gt 500) { return @{ ok = $false; error = 'Module detail exceeds the 500 module read limit.' } }
     $modules = @($rows | ForEach-Object {
+        $savedMax = ConvertTo-DuneVehicleNumber $_['max_durability']
+        $quality = ConvertTo-DuneVehicleNumber $_['quality_level']
+        $repairMax = if ($quality -gt 0) {
+            if ($savedMax -gt 0) { $savedMax }
+        } else {
+            ConvertTo-DuneVehicleNumber (Get-DuneVehicleModuleDefaultDurability -TemplateId ([string]$_['template_id']))
+        }
         @{
             id = [string]$_['module_id']
             template_id = [string]$_['template_id']
             current_durability = ConvertTo-DuneVehicleNumber $_['current_durability']
-            max_durability = ConvertTo-DuneVehicleNumber $_['max_durability']
+            max_durability = $savedMax
             decayed_max_durability = ConvertTo-DuneVehicleNumber $_['decayed_max_durability']
-            repair_max_durability = ConvertTo-DuneVehicleNumber (Get-DuneVehicleModuleDefaultDurability -TemplateId ([string]$_['template_id']))
+            repair_max_durability = $repairMax
         }
     })
     return @{ ok = $true; modules = $modules; source = 'live'; observed_at = [datetimeoffset]::UtcNow.ToString('o') }

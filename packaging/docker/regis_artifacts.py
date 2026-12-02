@@ -11,7 +11,7 @@ from urllib.parse import quote
 import uuid
 
 from engine import EngineConnection, EngineError
-from regis_job import BUILDS, OVERLAY, OVERLAY_HASHES, digest, validate_recipe
+from regis_job import BUILDS, OVERLAY, digest, overlay_hashes, validate_recipe
 
 TOOLS_IMAGE = 'dst-docker-regis-tools:local'
 SERIALIZER = 'bee2f9b630ac679012c00dde0306eadcc8f21e2b'
@@ -70,7 +70,7 @@ def checked_report(work, recipe):
         raise ValueError('Tank preparation did not produce a valid success report.')
     data = json.loads(report.read_text())
     expected = {'DuneSandboxServer-Linux-Shipping': recipe['patchedExecutableSha256']}
-    expected.update({OVERLAY + '.' + extension: value for extension, value in OVERLAY_HASHES.items()})
+    expected.update({OVERLAY + '.' + extension: value for extension, value in overlay_hashes(recipe).items()})
     if data.get('ok') is not True or data.get('build') != recipe['build'] or not isinstance(data.get('files'), dict) or set(data['files']) != set(expected):
         raise ValueError('The Tank preparation report does not match the accepted recipe.')
     output = work / 'output'

@@ -72,7 +72,7 @@ export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = 
     try {
       const catalog = await api<{ targets: Target[] }>(`/api/docker/map-settings?file=${kind}`)
       if (request !== sequence.current) return
-      const available = [globalTarget, ...catalog.targets.filter(item => item.id !== 'global' && /^(?:Survival|DeepDesert)_[1-9][0-9]*$/.test(item.map))]
+      const available = [globalTarget, ...catalog.targets.filter(item => item.id !== 'global' && /^(?:Survival|DeepDesert|PolarCap)_[1-9][0-9]*$/.test(item.map))]
       setTargets(available)
       if (!available.some(item => item.id === selected)) { setTarget('global'); onTargetChange?.('global'); return }
       const result = await api<Snapshot>(`/api/docker/map-settings?target=${encodeURIComponent(selected)}&file=${kind}`)

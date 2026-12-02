@@ -5,6 +5,7 @@ import { SettingsApplyContext, type SettingsDraft } from '../src/pages/gameconfi
 import {
   OfficialRetailServerSettingsCard,
   RETAIL_SETTING_GUIDANCE,
+  NumericSettingControl,
 } from '../src/pages/gameconfig/OfficialRetailServerSettingsCard'
 
 beforeEach(() => {
@@ -92,13 +93,13 @@ describe('Official Retail Server Settings card', () => {
     readOnly: ['DifficultyLevel', 'PVPMode'].includes(key),
   }))
 
-  it('drafts and saves all 47 defaults including Custom from an empty source without writing on click', async () => {
+  it('drafts and saves all 48 defaults including Custom from an empty source without writing on click', async () => {
     const settings = absentCatalogue()
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         const { updates } = JSON.parse(init.body as string) as { updates: Record<string, string> }
         return new Response(JSON.stringify({
-          ok: true, applied: 47, revision: 'next',
+          ok: true, applied: 48, revision: 'next',
           backup: { path: 'backup', sha256: 'backup', timestamp: '1' },
           restartRequired: true,
           target: {
@@ -131,10 +132,10 @@ describe('Official Retail Server Settings card', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Default Settings' }))
     expect(building).toHaveValue(1)
     expect(screen.getByRole('combobox', { name: 'bBuildingInfiniteStability' })).toHaveValue('False')
-    expect(screen.getByRole('button', { name: 'Save (47)' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save (48)' })).toBeEnabled()
     expect(fetchMock).toHaveBeenCalledOnce()
-    fireEvent.click(screen.getByRole('button', { name: 'Save (47)' }))
-    expect(await screen.findByText(/47 settings saved with backup/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save (48)' }))
+    expect(await screen.findByText(/48 settings saved with backup/)).toBeInTheDocument()
     expect(screen.getByText('/home/dune/server/DuneSandbox/Saved/Config/LinuxServer/ServerCustomSettings.ini')).toBeInTheDocument()
     expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toEqual({
       revision: 'empty-source',
@@ -173,8 +174,8 @@ describe('Official Retail Server Settings card', () => {
     expect(screen.getByText('Full')).toBeInTheDocument()
     expect(screen.getByText('keep')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledOnce()
-    fireEvent.click(screen.getByRole('button', { name: 'Save (45)' }))
-    await screen.findByText(/45 settings saved with backup/)
+    fireEvent.click(screen.getByRole('button', { name: 'Save (46)' }))
+    await screen.findByText(/46 settings saved with backup/)
     const payload = JSON.parse(fetchMock.mock.calls[1][1]?.body as string)
     expect(payload).toEqual({ revision: 'medium-source', updates: Object.fromEntries(
       Object.entries(RETAIL_SETTING_GUIDANCE).filter(([key]) => !['PVPMode', 'FiefdomLimit'].includes(key))
@@ -961,8 +962,16 @@ describe('Official Retail Server Settings card', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
+  it('stages the native cold rate at zero from its dedicated button', () => {
+    const setting = absentCatalogue().find(item => item.key === 'ColdBuildupRate')!
+    const onChange = vi.fn()
+    render(<NumericSettingControl setting={setting} value="1.000000" disabled={false} onChange={onChange} onCommit={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Set cold buildup to zero' }))
+    expect(onChange).toHaveBeenCalledWith('0.000000')
+  })
+
   it('provides verified defaults and operator guidance for every supported Retail key', () => {
-    expect(Object.keys(RETAIL_SETTING_GUIDANCE)).toHaveLength(47)
+    expect(Object.keys(RETAIL_SETTING_GUIDANCE)).toHaveLength(48)
     for (const [key, guidance] of Object.entries(RETAIL_SETTING_GUIDANCE)) {
       expect(key).not.toBe('')
       expect(guidance.defaultValue).not.toBe('')

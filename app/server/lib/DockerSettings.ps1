@@ -69,7 +69,7 @@ function Get-DuneDockerMapSettingFields {
             # ConsoleVariables need a distinct startup-command transaction and
             # must not be advertised as per-map INI edits.
             if($field.file -ne $File -or $field.type -notin @('bool','int','float','select','string') -or
-                $field.structKey -or $field.consoleVar -or $field.key -match '(?i)password|token|secret' -or
+                $field.structKey -or $field.clientStructKey -or $field.consoleVar -or $field.key -match '(?i)password|token|secret' -or
                 $field.section -eq $script:DuneGcSecSpice){continue}
             $id="$($field.section)||$($field.key)"
             $result=@{};foreach($key in $field.Keys){$result[$key]=$field[$key]}
@@ -93,13 +93,13 @@ function Get-DuneDockerMapSettings {
     $context=Get-DuneDockerSettingsContext
     if(-not $context.ok){throw $context.message}
     $targets=@(@{id='global';map='global';label='Global'})+@(foreach($game in $context.native.plan.games){
-        if([string]$game.map -cnotmatch '^(?:Survival|DeepDesert)_[1-9][0-9]*$'){continue}
+        if([string]$game.map -cnotmatch '^(?:Survival|DeepDesert|PolarCap)_[1-9][0-9]*$'){continue}
         $name=switch([string]$game.map){'Survival_1'{'Hagga Basin'};'Overmap'{'Overmap'};'SH_Arrakeen'{'Arrakeen'};'SH_HarkoVillage'{'Harko Village'};'DeepDesert_1'{'Deep Desert'};default{([string]$game.map -replace '^(CB_Story_|DLC_Story_)','') -replace '_',' '}}
-        if([string]$game.map -match '^Survival_'){$name='Hagga Basin'}elseif([string]$game.map -match '^DeepDesert_'){$name='Deep Desert'}
+        if([string]$game.map -match '^Survival_'){$name='Hagga Basin'}elseif([string]$game.map -match '^DeepDesert_'){$name='Deep Desert'}elseif([string]$game.map -match '^PolarCap_'){$name='Polar Sink'}
         @{id=[string]$game.partition;map=[string]$game.map;label="$name - partition $($game.partition)"}
     })
     if(-not $Target){return @{targets=$targets}}
-    if($Target -cnotin @($targets|ForEach-Object {$_.id})){throw 'Choose Global defaults, a Hagga map or a Deep Desert map.'}
+    if($Target -cnotin @($targets|ForEach-Object {$_.id})){throw 'Choose Global defaults, a Hagga, Polar Sink, or Deep Desert map.'}
     if($Target -cne 'global' -and $File -ne 'server'){throw 'Per-map settings support only Custom Server Settings. Use Global for Game.ini and Engine.ini.'}
     $reply=Invoke-DuneDockerManager -Request @{action='map-settings.read';target=$Target;file=$File}
     if(-not $reply.ok){throw $reply.error}

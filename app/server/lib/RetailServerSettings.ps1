@@ -86,7 +86,7 @@ $script:DuneRetailServerSettingGroups = [ordered]@{
     )
     'World threats and building' = @(
         'bAllowDynamicBuildingDamage', 'bAllowSandstorms', 'bAllowSandworms',
-        'SandwormConsequences', 'bIsBuildingRestrictionsEnabled', 'FiefdomLimit',
+        'SandwormConsequences', 'bIsBuildingRestrictionsEnabled', 'bOverrideFiefdomMapLimits', 'FiefdomLimit',
         'BuildingPieceLimitMultiplier', 'bBuildingInfiniteStability',
         'BaseBackupToolTimeRestriction'
     )
@@ -102,6 +102,7 @@ $script:DuneRetailServerBooleanKeys = @(
     'bAllowSandstorms',
     'bAllowSandworms',
     'bIsBuildingRestrictionsEnabled',
+    'bOverrideFiefdomMapLimits',
     'bBuildingInfiniteStability',
     'bLandsraadDisableDecreeRerollLimit'
 )
@@ -153,6 +154,7 @@ $script:DuneRetailServerLabels = @{
     SandwormConsequences = 'Sandworm Consequences'
     PlayerDeathLootRule = 'Player Death Loot Rule'
     bIsBuildingRestrictionsEnabled = 'General Building Restrictions'
+    bOverrideFiefdomMapLimits = 'Override Per-Map Sub-Fief Limits'
     FiefdomLimit = 'Maximum Sub-Fief Amount'
     BuildingPieceLimitMultiplier = 'Building Piece Limit'
     bBuildingInfiniteStability = 'Building Stability Limits'

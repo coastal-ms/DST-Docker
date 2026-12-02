@@ -6,12 +6,42 @@ import types
 import unittest
 from unittest.mock import patch
 import world_update
+from world_template import add_map_updates
 
 
 class Runtime:
     def __init__(self):
         self.package='old';self.schema='old';self.generation='old';self.running=True;self.gateway=True
         self.data={'player':'Coastal','keystones':205};self.maintenance=False;self.restores=0;self.players=0;self.fault=None
+
+
+class RetailMapUpdateTests(unittest.TestCase):
+    def test_stock_map_updates_append_layout_and_preserve_custom_director_modes(self):
+        stock = {'spec': {
+            'database': {'template': {'spec': {'deployment': {'spec': {'worldPartitions': [
+                {'map': 'Survival_1', 'partitions': [{'id': 35}]}
+            ]}}}}},
+            'serverGroup': {'template': {'spec': {'sets': [{'map': 'Survival_1'}]}}},
+            'utilities': {'director': {'spec': {'configFiles': {'files': {
+                'director.ini': '[ InstancingModes ]\nDeepDesert_1=ClassicalInstancing\n[ Survival_1 ]\nMaxParties=8\n'
+            }}}}}
+        }}
+        script = ('map_dict=(\n    ["CB_Dungeon_TheFacility"]="2Gi"\n'
+                  '    ["CB_Halloween_Event_Shipwreck_01"]="2Gi"\n    ["PolarCap_1"]="14Gi"\n'
+                  ')\nPolarCap_1=ClassicalInstancing\n')
+        modes = add_map_updates(stock, script)
+        spec = stock['spec']
+        groups = spec['database']['template']['spec']['deployment']['spec']['worldPartitions']
+        self.assertEqual([(g['map'], g['partitions'][0]['id']) for g in groups], [
+            ('Survival_1', 35), ('CB_Halloween_Event_Shipwreck_01', 36), ('CB_Dungeon_TheFacility', 37), ('PolarCap_1', 38)
+        ])
+        self.assertEqual(modes, {'PolarCap_1': 'ClassicalInstancing'})
+        self.assertEqual(spec['serverGroup']['template']['spec']['sets'][-1]['resources']['limits']['memory'], '14Gi')
+        ini = spec['utilities']['director']['spec']['configFiles']['files']['director.ini']
+        self.assertIn('PolarCap_1=ClassicalInstancing\nDeepDesert_1=', ini)
+        self.assertIn('MaxParties=8', ini)
+        self.assertEqual(add_map_updates(stock, script), {})
+        self.assertEqual(len(groups), 4)
 
 
 class TransactionTests(unittest.TestCase):

@@ -1,4 +1,4 @@
-﻿# GameConfig API — read/write UserGame.ini + UserEngine.ini on the BG VM.
+# GameConfig API — read/write UserGame.ini + UserEngine.ini on the BG VM.
 # Two endpoints + one schema endpoint.
 
 # -----------------------------------------------------------------------------
@@ -1136,7 +1136,7 @@ Register-DuneRoute -Method PUT -Path '/api/gameconfig/landclaim-timer' -Handler 
 
     try {
         $r      = Set-DuneLandclaimTimer -Ip $ctx.ip -Enabled $enabled -Seconds $seconds
-        $state  = Get-DuneLandclaimTimer -Ip $ctx.ip
+        $state  = Get-DuneLandclaimTimer -Ip $ctx.ip -ServerState $r.server
         Write-DuneJson -Response $res -Body @{
             ok          = $true
             enabled     = $enabled

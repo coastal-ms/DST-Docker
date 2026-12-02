@@ -97,8 +97,10 @@ function Get-DuneDockerFuncomUpdateStatus {
         $latest=[string]$info.data.'4754530'.depots.branches.public.buildid
         if($latest -notmatch '^\d{1,18}$' -or [long]$latest -le 0){throw 'The public update service did not return a valid self-host build.'}
         $available=[long]$latest -gt [long]$installed
+        $mapLayoutUpdate=[long]$latest -eq [long]$installed -and [bool]$reply.data.mapLayoutUpdate
         $result=@{ok=$true;available=$available;installedBuild=$installed;latestBuild=$latest;checkedAt=$checkedAt;source='api';
-            message=$(if($available){"Funcom server update available (installed $installed, latest $latest)."}else{"Server is up to date (build $installed)."})}
+            mapLayoutUpdate=$mapLayoutUpdate;
+            message=$(if($mapLayoutUpdate){'New maps are available in the installed Funcom build. Apply the server update to add them to this world.'}elseif($available){"Funcom server update available (installed $installed, latest $latest)."}else{"Server is up to date (build $installed)."})}
         if($Persist){
             Invoke-WithDuneLock -Name 'docker-restart-schedule' -Script {
                 $state=Get-DuneRestartSchedule

@@ -340,6 +340,17 @@ class Engine:
         self.upload_component_files(identifier,project,component,{'tmp/dst-job.py':{'data':script}})
         return identifier
 
+    def backup_storage_image(self, own):
+        image = self.request('GET', '/images/' + quote(own['Image'], safe='') + '/json', expected=(200,404))
+        if image:
+            return image['Id']
+        # A running manager can outlive its resolvable image ID after rebuild or
+        # retag. Use the locally packaged image only if it declares this helper.
+        image = self.request('GET', '/images/dst-docker-manager%3Alocal/json', expected=(200,404))
+        if not image or (image.get('Config', {}).get('Labels') or {}).get('io.dst.backup-export-helper') != '2':
+            raise ValueError('The backup storage helper is unavailable. Rerun the DST Docker installer in the same folder, then retry in Database.')
+        return image['Id']
+
     def create_backup_cleanup_job(self,project,files,request_id):
         if not re.fullmatch(r'[a-f0-9]{32}',project) or not isinstance(request_id,str) or not re.fullmatch(r'[a-f0-9]{32}',request_id) or not isinstance(files,list) or not 1<=len(files)<=100:
             raise ValueError('Invalid backup cleanup request.')
@@ -367,7 +378,7 @@ class Engine:
         found=existing()
         if found:return found
         try:identifier=self.request('POST','/containers/create?name='+name,{
-            'Image':own['Image'],'User':'0:0','Entrypoint':['python3'],'Cmd':['-B','/opt/dst-manager/backup_storage.py'],
+            'Image':self.backup_storage_image(own),'User':'0:0','Entrypoint':['python3'],'Cmd':['-B','/opt/dst-manager/backup_storage.py'],
             'Env':['DST_BACKUP_FILES='+payload],
             'Labels':{'io.dst.managed':'true','io.dst.project':project,'io.dst.component':'db-files'},
             'HostConfig':{'NetworkMode':'none','CapDrop':['ALL'],'SecurityOpt':['no-new-privileges:true'],
@@ -411,13 +422,8 @@ class Engine:
             return found['Id']
         found=existing()
         if found:return found
-        image=self.request('GET','/images/'+quote(own['Image'],safe='')+'/json',expected=(200,404))
-        if not image:
-            image=self.request('GET','/images/dst-docker-manager%3Alocal/json',expected=(200,404))
-            if not image or (image.get('Config',{}).get('Labels') or {}).get('io.dst.backup-export-helper')!='2':
-                raise ValueError('The backup download helper image is unavailable. Rerun the DST Docker installer in the same folder, then retry the download.')
         try:return self.request('POST','/containers/create?name='+name,{
-            'Image':image['Id'],'User':'0:0','Entrypoint':['python3'],'Cmd':['-B','/opt/dst-manager/backup_storage.py'],
+            'Image':self.backup_storage_image(own),'User':'0:0','Entrypoint':['python3'],'Cmd':['-B','/opt/dst-manager/backup_storage.py'],
             'Env':['DST_BACKUP_EXPORT='+payload],
             'Labels':{'io.dst.managed':'true','io.dst.project':project,'io.dst.component':'db-export'},
             'HostConfig':{'NetworkMode':'none','CapDrop':['ALL'],'SecurityOpt':['no-new-privileges:true'],
