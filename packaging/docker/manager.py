@@ -319,19 +319,32 @@ def start_backup_cleanup(state,engine,ids):
 def observe_backup_cleanup(state,engine):
     record=state.get('backupCleanup')
     if not record:return
+    # A backup maintenance failure must not break management status or shutdown.
+    # Keep the journal and never create a replacement while observing it.
     if not record.get('job'):
-        raise ValueError('Interrupted backup cleanup needs review; no replacement job was issued.')
-    observed=engine.assert_owned(record['job'],state['id'],'db-files')
-    if observed['State']['Status']!='exited':return
+        return record_backup_cleanup_error(state,record,'Backup cleanup was interrupted. Resume cleanup in Database.')
+    try:
+        observed=engine.assert_owned(record['job'],state['id'],'db-files')
+    except (EngineError,OSError):
+        return record_backup_cleanup_error(state,record,'The backup cleanup job could not be verified. Review it in Database.')
+    status=observed['State']['Status']
+    if status=='running':return
+    if status!='exited':
+        return record_backup_cleanup_error(state,record,'Backup cleanup did not finish. Resume cleanup in Database.')
     report=finished_backup_report(engine,record['job'],state['id'],'db-files')
     expected=[row['name'] for row in record['files']]
     if observed['State'].get('ExitCode')!=0 or not report.get('ok') or report.get('deleted')!=expected:
-        record.update(phase='failed',error='Backup cleanup needs review. No additional files were removed.');save(state)
-        return
+        return record_backup_cleanup_error(state,record,'Backup cleanup could not be confirmed. Review it in Database.')
     for identifier in record['ids']:
         state['backups'][identifier].update(phase='deleted',deletedAt=time.time())
     state['lastBackupCleanup']={**record,'phase':'completed','finishedAt':time.time()}
     state.pop('backupCleanup');save(state)
+
+
+def record_backup_cleanup_error(state,record,message):
+    if record.get('phase')!='failed' or record.get('error')!=message:
+        record.update(phase='failed',error=message)
+        save(state)
 
 
 def recover_backup_cleanup(state,engine):
@@ -1910,7 +1923,14 @@ def dispatch(request, engine=None, *, resume_running_only=False):
         if action == 'regis.status': return regis_compatibility.status(state,engine)
         if action == 'regis.support': return regis_compatibility.support(state,engine)
         if action == 'memory-swap.status': return memory_swap_control.snapshot(state,engine)
-        if action == 'assets.version': return installed_version()
+        if action == 'assets.version':
+            version = installed_version()
+            current_maps = {row['map'] for row in state.get('worldPlan', {}).get('maps', [])}
+            if current_maps:
+                template = read_template()
+                added = {row['map'] for row in template['partitions']} - current_maps
+                version['mapLayoutUpdate'] = bool(added)
+            return version
         if action=='backups.schedule.get':return backup_schedule.snapshot(state,time.time(),bool(BACKUP_WORKER and BACKUP_WORKER.is_alive()))
         if action=='backups.history':return backup_schedule.history(state,request.get('recent',10))
         if action=='backups.jobs':return {'jobs':[{**row,'protected':row['id'] in protected_backup_jobs(state)} for row in engine.backup_jobs(state['id'])]}
@@ -1992,8 +2012,8 @@ def dispatch(request, engine=None, *, resume_running_only=False):
             if not isinstance(target,str) or not re.fullmatch(r'[1-9][0-9]{0,5}',target) or not any(str(row['partition'])==target for row in state.get('worldPlan',{}).get('games',[])):
                 raise ValueError('Choose a map partition from this world.')
             game=next(row for row in state['worldPlan']['games'] if str(row['partition'])==target)
-            if not re.fullmatch(r'(?:Survival|DeepDesert)_[1-9][0-9]*',game.get('map','')):
-                raise ValueError('Gameplay settings can be scoped only to Hagga and Deep Desert maps. Use Global defaults for the shared file.')
+            if not re.fullmatch(r'(?:Survival|DeepDesert|PolarCap)_[1-9][0-9]*',game.get('map','')):
+                raise ValueError('Gameplay settings can be scoped only to Hagga Basin, Polar Sink, and Deep Desert maps. Use Global defaults for the shared file.')
             if request.get('file') != 'server':
                 raise ValueError('Per-map settings support only Custom Server Settings. Use Global for Game.ini and Engine.ini.')
             payload={key:request.get(key) for key in ('target','file','revision','raw','inherit') if key in request}

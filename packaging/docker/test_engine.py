@@ -55,7 +55,7 @@ class EngineTests(unittest.TestCase):
                              {'Id': 'wrong-protocol', 'Config': {'Labels': {'io.dst.backup-export-helper': '1'}}}):
                 client.fallback = fallback
                 client.created = None
-                with self.assertRaisesRegex(ValueError, 'backup download helper image is unavailable'):
+                with self.assertRaisesRegex(ValueError, 'backup storage helper is unavailable'):
                     client.create_backup_export_job(project, request)
                 self.assertIsNone(client.created)
 
@@ -128,6 +128,20 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len(spec['Env']),3);self.assertTrue(spec['HostConfig']['ReadonlyRootfs'])
         self.assertEqual(spec['HostConfig']['CapDrop'],['ALL'])
         with self.assertRaises(ValueError):client.create_asset_activation_job('a'*32,'b'*32,'../active','120','activate','owned-assets')
+    def test_backup_cleanup_uses_verified_packaged_image_if_manager_image_disappears(self):
+        project = 'a'*32
+        client = engine.Engine()
+        own = {'Image': 'sha256:old'}
+        local = {'Id': 'sha256:packaged', 'Config': {'Labels': {'io.dst.backup-export-helper': '2'}}}
+        volume = {'Labels': {'io.dst.managed': 'true', 'io.dst.project': project}}
+        files = [{'name': 'backup-1-00000000.backup', 'sha256': '9'*64}]
+        with patch.dict(engine.os.environ, {'HOSTNAME': 'manager'}), patch.object(client, 'inspect', return_value=own),              patch.object(client, 'request', side_effect=[volume, None, None, local, {'Id': 'job'}]) as request:
+            self.assertEqual(client.create_backup_cleanup_job(project, files, 'b'*32), 'job')
+            self.assertEqual(request.call_args.args[2]['Image'], local['Id'])
+        with patch.object(client, 'request', side_effect=[None, {'Id': 'sha256:other'}]):
+            with self.assertRaisesRegex(ValueError, 'backup storage helper is unavailable'):
+                client.backup_storage_image(own)
+
     def test_an_expected_missing_resource_is_none_and_an_unexpected_404_is_an_error(self):
         class Response:
             status=404

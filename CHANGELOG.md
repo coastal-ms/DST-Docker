@@ -1,5 +1,19 @@
 # DST Docker changelog
 
+## [1.1.4]
+
+- Add Funcom’s new maps to Docker worlds through the server update, including Polar Sink and The Facility.
+
+- Support optional Regis Tanks on the Blood and Ice dedicated server build.
+
+- Keep Docker management available when backup cleanup is interrupted. Resume the recorded cleanup from Database.
+
+- Update Blood and Ice item names, cosmetics, and compatible augments in Player Admin.
+- Add Polar, Chromium, and Longhaul vehicle kits with compatible cold-weather parts, cargo, and boosters.
+- Fix Set Ammo for dart weapons such as Bjondax Hunter and Clean Harvest. Power-only weapons stay out of Set Ammo.
+- Add Polar Sink Sub-Fief and cold settings, separate landclaim limits for each map, and Polar Sink support for custom backup allowlists.
+- Verify Land Claim Timer saves against the server file and retain the requested value when the server cannot confirm it.
+
 ## [1.1.3]
 
 - Let Admin accounts sign in to the management portal and reach the tools their role allows.

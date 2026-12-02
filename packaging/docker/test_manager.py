@@ -20,6 +20,34 @@ class FakeEngine:
 
 
 class ManagerTests(unittest.TestCase):
+    def test_status_keeps_interrupted_cleanup_visible_without_dispatching_deletion(self):
+        state = {'id': 'a'*32, 'phase': 'database-ready', 'backupCleanup': {'id': 'b'*32, 'phase': 'preparing'}}
+        engine = Mock(spec=manager.Engine)
+        with patch.object(manager, 'project_state', return_value=state), patch.object(manager, 'save') as save,              patch.object(manager.asset_updates, 'observe_stage', return_value=(None, False)):
+            metadata = manager.dispatch({'action': 'status'}, engine)
+            self.assertEqual(metadata['phase'], 'database-ready')
+            self.assertEqual(metadata['backupCleanup']['phase'], 'failed')
+            self.assertIn('Database', metadata['backupCleanup']['error'])
+            self.assertEqual(state['backupCleanup']['id'], 'b'*32)
+            manager.dispatch({'action': 'status'}, engine)
+            save.assert_called_once_with(state)
+        engine.create_backup_cleanup_job.assert_not_called()
+        engine.lifecycle.assert_not_called()
+
+    def test_status_keeps_uncertain_cleanup_jobs_journaled(self):
+        for failure in (manager.EngineError('lost job'), OSError('daemon unavailable'), None):
+            with self.subTest(failure=failure):
+                state = {'id': 'a'*32, 'backupCleanup': {'job': 'owned-job', 'phase': 'running'}}
+                engine = Mock(spec=manager.Engine)
+                engine.assert_owned.side_effect = failure
+                engine.assert_owned.return_value = {'State': {'Status': 'created'}}
+                with patch.object(manager, 'save') as save:
+                    manager.observe_backup_cleanup(state, engine)
+                    save.assert_called_once_with(state)
+                self.assertEqual(state['backupCleanup']['phase'], 'failed')
+                self.assertEqual(state['backupCleanup']['job'], 'owned-job')
+                engine.lifecycle.assert_not_called()
+
     def test_backup_names_preserve_the_world_and_download_identity(self):
         world = 'sh-coastal-abcdef'
         first_name = world + '-20260101-000000.backup'

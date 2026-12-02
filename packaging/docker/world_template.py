@@ -27,12 +27,64 @@ def validate_profile(value):
     return {'name':name,'region':region,'address':address,'gamePortBase':base}
 
 
+# Funcom adds these maps through setup/update_maps.sh, outside the base YAML.
+# Keep the verified allocation order used by its retail update.
+RETAIL_MAPS = ('CB_Halloween_Event_Shipwreck_01', 'CB_Dungeon_TheFacility', 'PolarCap_1')
+
+
+def add_map_updates(world, script):
+    declaration = re.search(r'^map_dict=\(\s*\n(.*?)^\)', script, re.MULTILINE | re.DOTALL)
+    if not declaration:
+        return {}
+    limits = dict(re.findall(r'^\s*\["([A-Za-z0-9_]+)"\]="([1-9][0-9]*Gi)"\s*$', declaration[1], re.MULTILINE))
+    spec = world['spec']
+    sets = spec['serverGroup']['template']['spec']['sets']
+    groups = spec['database']['template']['spec']['deployment']['spec']['worldPartitions']
+    known_sets = {row['map'] for row in sets}
+    known_groups = {row['map'] for row in groups}
+    next_id = max(part['id'] for group in groups for part in group['partitions']) + 1
+    modes = {}
+    for name in RETAIL_MAPS:
+        if name not in limits:
+            continue
+        if (name in known_sets) != (name in known_groups):
+            raise ValueError('Official map update has inconsistent partition and server definitions.')
+        if name in known_sets:
+            continue
+        sets.append({'map': name, 'replicas': 0, 'resources': {'limits': {'memory': limits[name]}}})
+        groups.append({'map': name, 'partitions': [{'id': next_id, 'dimension': 0, 'disable': False,
+                                                   'minX': 0, 'minY': 0, 'maxX': 1, 'maxY': 1}]})
+        next_id += 1
+        if re.search(r'^' + re.escape(name) + r'\s*=\s*ClassicalInstancing\s*$', script, re.MULTILINE):
+            modes[name] = 'ClassicalInstancing'
+    files = spec['utilities']['director']['spec']['configFiles']['files']
+    files['director.ini'] = merge_instancing_modes(files['director.ini'], modes)
+    return modes
+
+
+def merge_instancing_modes(source, modes):
+    if not modes:
+        return source
+    section = re.search(r'^\s*\[\s*InstancingModes\s*\][^\S\n]*\n(.*?)(?=^\s*\[|\Z)', source, re.MULTILINE | re.DOTALL)
+    content = section[1] if section else ''
+    additions = ''.join(name + '=' + mode + '\n' for name, mode in modes.items()
+                        if not re.search(r'^\s*' + re.escape(name) + r'\s*=', content, re.MULTILINE | re.IGNORECASE))
+    if not additions:
+        return source
+    if section:
+        return source[:section.start(1)] + additions + source[section.start(1):]
+    return source.rstrip() + '\n\n[ InstancingModes ]\n' + additions
+
+
 def read_template(path=Path('/assets/server/scripts/setup/templates/world-template.yaml')):
     import yaml
     raw=path.read_text(encoding='utf-8')
     replaced=re.sub(r'\{[A-Z_]+\}',lambda match:'dst-template-placeholder',raw)
     world=yaml.safe_load(replaced)
     if world.get('kind')!='BattleGroup': raise ValueError('Official world template kind is unsupported.')
+    update_path = path.parent.parent / 'update_maps.sh'
+    update = update_path.read_text(encoding='utf-8') if update_path.is_file() else ''
+    modes = add_map_updates(world, update) if update else {}
     deployment=world['spec']['database']['template']['spec']['deployment']['spec']
     rows=[]
     seen=set()
@@ -52,7 +104,7 @@ def read_template(path=Path('/assets/server/scripts/setup/templates/world-templa
             rows.append({'id':identifier,'map':map_name,'dimension':dimension,
                          'blocked':blocked,'definition':{'type':'box2d_array','box':box}})
     if not rows: raise ValueError('Official template contains no world partitions.')
-    return {'sha256':hashlib.sha256(raw.encode('utf-8')).hexdigest(),'partitions':sorted(rows,key=lambda row:row['id']), 'world':world}
+    return {'sha256':hashlib.sha256((raw + ('\0' + update if update else '')).encode('utf-8')).hexdigest(),'partitions':sorted(rows,key=lambda row:row['id']), 'world':world, 'mapInstancingModes':modes}
 
 
 def fresh_partition_sql(rows):

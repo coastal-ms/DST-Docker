@@ -64,6 +64,44 @@ Describe 'Existing settings workflows use the native file transport' {
         }
     }
 
+    It 'reads the timer back from the same authoritative Docker game file' {
+        Mock Write-DuneDockerSettingsFile {
+            param($File,$Raw,$Revision,$ExpectedExists)
+            $script:raw=$Raw
+            @{revision=('b'*64);raw=$Raw}
+        }
+        $result=Set-DuneLandclaimTimer -Ip docker -Enabled $true -Seconds '10'
+        $result.server.seconds | Should -Be '10'
+        $result.server.formattedOk | Should -BeTrue
+        $result.client.applied | Should -BeFalse
+        Should -Invoke Read-DuneDockerSettingsFile -Times 2 -Exactly -ParameterFilter {$File -eq 'game'}
+    }
+
+    It 'rejects an unconfirmed Docker timer save while retaining the requested value for retry' {
+        {Set-DuneLandclaimTimer -Ip docker -Enabled $true -Seconds '10'} |
+            Should -Throw '*did not return the requested land-claim timer*'
+        Should -Invoke Read-DuneDockerSettingsFile -Times 2 -Exactly -ParameterFilter {$File -eq 'game'}
+    }
+
+    It 'offers Polar Sink from the world plan and stages the per-map sub-fief override' {
+        Mock Get-DuneDockerSettingsContext { @{ok=$true;native=@{plan=@{games=@(
+            @{partition=1;map='Survival_1'},@{partition=34;map='PolarCap_1'},@{partition=35;map='CB_Dungeon_TheFacility'}
+        )}}} }
+        Mock Invoke-DuneDockerManager {
+            param($Request)
+            @{ok=$true;data=@{revision=('a'*64);raw="[/Script/DuneSandbox.UserServerCustomSettings]`nFiefdomLimit=3"}}
+        }
+        $targets=(Get-DuneDockerMapSettings).targets
+        $targets.id | Should -Contain '34'
+        $targets.id | Should -Not -Contain '35'
+        ($targets|Where-Object id -eq 34).label | Should -Be 'Polar Sink - partition 34'
+        Save-DuneDockerMapSettings -Request @{target='34';file='server';inherit=$false;revision=('a'*64);updates=@{bOverrideFiefdomMapLimits='True';FiefdomLimit='4'}} | Out-Null
+        Should -Invoke Invoke-DuneDockerManager -Times 1 -Exactly -ParameterFilter {
+            $Request.action -eq 'map-settings.write' -and $Request.target -eq '34' -and
+            $Request.raw -match 'bOverrideFiefdomMapLimits=True' -and $Request.raw -match 'FiefdomLimit=4'
+        }
+    }
+
     It 'retail snapshots count active processes rather than retained stopped containers' {
         $snapshot=Get-DuneRetailServerSettingsSnapshot -Ip docker
         $snapshot.target.stopped|Should -BeTrue

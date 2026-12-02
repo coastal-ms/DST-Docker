@@ -102,7 +102,16 @@ Describe 'Native specialized settings retain shared behavior' {
 
     It 'saves timer changes only through the guarded server INI transport' {
         Mock Resolve-DuneGameConfigPaths {@{game='/srv/UserSettings/UserGame.ini'}}
-        Mock Save-DuneGameConfigLocked {}
+        $script:timerReadback = ''
+        Mock Save-DuneGameConfigLocked {
+            param($Updates)
+            $lines = foreach ($update in $Updates) {
+                $update.arrayLines
+                "$($update.key)=$($update.value)"
+            }
+            $script:timerReadback = (@("[$($Updates[0].section)]") + $lines) -join "`n"
+        }
+        Mock Read-DuneDockerSettingsFile {@{raw=$script:timerReadback}}
         Mock Resolve-DuneGameConfigClientDir {throw 'Never resolve a player path in the container.'}
         $result=Set-DuneLandclaimTimer -Ip docker -Enabled $true -Seconds '2.5'
         $result.server.applied|Should -BeTrue
@@ -110,6 +119,7 @@ Describe 'Native specialized settings retain shared behavior' {
         Should -Invoke Save-DuneGameConfigLocked -Times 1 -Exactly -ParameterFilter {
             $Ip -eq 'docker' -and @($Updates).Count -eq 2 -and $Updates[0].value -eq '2.5' -and @($Updates[0].arrayLines).Count -eq 10
         }
+        Should -Invoke Read-DuneDockerSettingsFile -Times 1 -Exactly -ParameterFilter {$File -eq 'game'}
         Should -Invoke Resolve-DuneGameConfigClientDir -Times 0
     }
 }

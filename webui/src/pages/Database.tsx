@@ -1727,7 +1727,7 @@ function BackupScheduleCard({ vmRunning, showToast }: BackupScheduleCardProps) {
 
         {!history || history.recent.length === 0 ? (
           <p className="text-xs text-text-dim italic">
-            {vmRunning ? 'No backup files found yet.' : 'VM not running.'}
+            {vmRunning ? 'No backup files found yet.' : docker ? 'Docker management is unavailable.' : 'VM not running.'}
           </p>
         ) : visibleBackups.length === 0 ? (
           <p className="text-xs text-text-dim italic">No backups match “{search}”.</p>
@@ -1816,7 +1816,7 @@ function BackupScheduleCard({ vmRunning, showToast }: BackupScheduleCardProps) {
           <div className="text-xs text-text-dim">
             {dumpPods
               ? <>Found <strong className="text-text">{dumpPods.count}</strong> {docker ? 'finished helper jobs.' : <>terminal backup/restore pod{dumpPods.count === 1 ? '' : 's'} on the cluster.</>}</>
-              : <span className="italic">{vmRunning ? 'Loading…' : 'VM not running.'}</span>}
+              : <span className="italic">{vmRunning ? 'Loading…' : docker ? 'Docker management is unavailable.' : 'VM not running.'}</span>}
           </div>
         </div>
         <p className="text-xs text-text-dim mb-2">Remove finished backup and restore jobs. {docker ? 'Running jobs, recovery jobs and database backup files are kept.' : 'Running jobs and database backup files are kept.'}</p>

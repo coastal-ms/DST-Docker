@@ -59,7 +59,7 @@ class RegisArtifactTests(unittest.TestCase):
 
     def test_report_cannot_choose_paths_or_claim_wrong_bytes_and_digests(self):
         expected = {'DuneSandboxServer-Linux-Shipping': self.recipe['patchedExecutableSha256']}
-        expected.update({regis.OVERLAY + '.' + ext: sha for ext, sha in regis.OVERLAY_HASHES.items()})
+        expected.update({regis.OVERLAY + '.' + ext: sha for ext, sha in regis.overlay_hashes(self.recipe).items()})
         for mutation in ('extra-path', 'bool-bytes', 'symlink', 'wrong-digest'):
             with tempfile.TemporaryDirectory() as directory, self.subTest(mutation=mutation):
                 work = Path(directory); output = work / 'output'; output.mkdir()

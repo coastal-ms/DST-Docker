@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-BUILDS = frozenset({'2147284', '2156652', '2160922', '2162777', '2168446', '2173753', '2177228', '2180427', '2181988'})
+BUILDS = frozenset({'2147284', '2156652', '2160922', '2162777', '2168446', '2173753', '2177228', '2180427', '2181988', '2194562'})
 STEMS = {
     'modules': 'DuneSandbox/Content/Dune/Systems/Vehicles/Modules/DT_Tank_Modules',
     'blueprint': 'DuneSandbox/Content/Dune/Systems/Vehicles/Blueprints/GroundVehicles/BP_Tank_CHOAM',
@@ -37,9 +37,20 @@ def digest(path):
     return result.hexdigest()
 
 
+def overlay_hashes(recipe):
+    hashes = recipe.get('packageHashes')
+    if hashes is None and recipe['build'] != '2194562':
+        return OVERLAY_HASHES
+    if (not isinstance(hashes, dict) or set(hashes) != set(OVERLAY_HASHES)
+            or any(not isinstance(value, str) or not HASH.fullmatch(value) for value in hashes.values())):
+        raise ValueError('The Tank package checksums are invalid.')
+    return hashes
+
+
 def validate_recipe(recipe, build):
     if build not in BUILDS or type(recipe.get('schema')) is not int or recipe.get('schema') != 1 or recipe.get('build') != build:
         raise ValueError('The installed server build has no accepted Tank recipe.')
+    overlay_hashes(recipe)
     for name in ('cleanExecutableSha256', 'patchedExecutableSha256'):
         if not isinstance(recipe.get(name), str) or not HASH.fullmatch(recipe[name]):
             raise ValueError('The Tank executable recipe is invalid.')
@@ -123,7 +134,7 @@ def generate(build, work=Path('/work'), server=Path('/home/dune/server'), tools=
         run([str(tools / 'codec/DuneRegisAssetCodec'), 'fromjson', str(changed_json), str(generated)])
     run([str(tools / 'native/retoc'), 'to-zen', str(work / 'generated'), str(output / (OVERLAY + '.utoc')), '--version', 'UE5_2', '--no-parallel'])
     files = {'DuneSandboxServer-Linux-Shipping': recipe['patchedExecutableSha256']}
-    files.update({OVERLAY + '.' + extension: expected for extension, expected in OVERLAY_HASHES.items()})
+    files.update({OVERLAY + '.' + extension: expected for extension, expected in overlay_hashes(recipe).items()})
     for name, expected in files.items():
         if digest(output / name) != expected:
             raise ValueError('A generated Tank compatibility file did not pass verification.')

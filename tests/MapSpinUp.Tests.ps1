@@ -39,6 +39,17 @@ Describe 'Map SpinUp partition-aware floors' {
             $map.mode | Should -Be 'overmap-active'
             $map.minServers | Should -Be 1
         }
+        It 'uses Windows display names for Blood and Ice maps in Keep Maps Warm' {
+            Mock _Get-DuneDirectorIni {
+                @{ok=$true;ini="[ PolarCap_1 ]`nNumExtraServers=0`nMinServers=0`n[ CB_Dungeon_TheFacility ]`nNumExtraServers=0`nMinServers=0`n[ CB_Halloween_Event_Shipwreck_01 ]`nNumExtraServers=0`nMinServers=0";
+                  installedMaps=@('PolarCap_1','CB_Dungeon_TheFacility','CB_Halloween_Event_Shipwreck_01');
+                  info=@{Ns='Docker';Name='fixture';Bg=[pscustomobject]@{}}}
+            }
+            $maps = (Get-DuneSpinUpMaps).maps
+            ($maps | Where-Object map -eq 'PolarCap_1').label | Should -Be 'Polar Sink'
+            ($maps | Where-Object map -eq 'CB_Dungeon_TheFacility').label | Should -Be 'The Facility'
+            ($maps | Where-Object map -eq 'CB_Halloween_Event_Shipwreck_01').label | Should -Be 'Halloween Event Shipwreck 01'
+        }
         It 'shows a manual Keep running selection as Warm' {
             $script:selection='always-on'
             $map=(Get-DuneSpinUpMaps).maps | Where-Object map -eq SH_Arrakeen
