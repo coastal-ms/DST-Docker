@@ -1,5 +1,14 @@
 # DST Docker changelog
 
+## [1.1.5]
+
+- Add Polar Sink terrain, player positions, Glacial Ice, and a Blizzards layer to Live Maps.
+- Support optional Regis Tanks on Funcom dedicated server build 2196818.
+- Update the Insulated Carrier Ornithopter Main Hull Mk6 name and icon and rename its schematic.
+- Preserve saved map IDs when updating existing Docker worlds to the latest Funcom server build.
+- Let operators dismiss past server update banners and keep their records in Operations.
+- Keep browser updates connected after installing DST Docker with elevated permissions.
+
 ## [1.1.4]
 
 - Add Funcom’s new maps to Docker worlds through the server update, including Polar Sink and The Facility.

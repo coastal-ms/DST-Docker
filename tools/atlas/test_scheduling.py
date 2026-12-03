@@ -1,6 +1,7 @@
 """Priority and starvation regressions for selected resource collection."""
 import importlib.util,json,os,shutil,sys,tempfile,threading,time,unittest,subprocess
 from pathlib import Path
+from atlas_fixture import stage_server
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[2]/'app/tools/DuneAtlas'
 sys.path.insert(0,str(ROOT))
@@ -39,7 +40,7 @@ class SchedulingTests(unittest.TestCase):
   first=q.next();q.finish(first,False);self.assertNotEqual(q.next(),first);self.assertIn(q.next(),q.selected)
  def test_stalled_optional_job_does_not_starve_database_or_either_position_feed(self):
   with tempfile.TemporaryDirectory() as folder:
-   shutil.copyfile(ROOT/'server.py',Path(folder)/'server.py')
+   stage_server(ROOT,Path(folder))
    with patch.dict(os.environ,{'DST_ATLAS_APP_ROOT':folder,'DST_ATLAS_SNAPSHOT_ROOT':folder,'DST_ATLAS_PREFERENCES_ROOT':folder}):
     spec=importlib.util.spec_from_file_location('scheduler_fixture',Path(folder)/'server.py');service=importlib.util.module_from_spec(spec);spec.loader.exec_module(service); service.touch_viewer()
    service.live_enabled=True;service.job_period=lambda name:.02
@@ -59,7 +60,8 @@ class SchedulingTests(unittest.TestCase):
  def test_resource_publish_preserves_other_categories_and_survives_upgrade(self):
   with tempfile.TemporaryDirectory() as folder:
    root=Path(folder)/'runtime';root.mkdir();shared=Path(folder)/'shared'
-   shutil.copyfile(ROOT/'saved-pois.py',root/'saved-pois.py');shutil.copyfile(ROOT/'publish-gathering.py',root/'publish-gathering.py')
+   for name in ('saved-pois.py', 'publish-gathering.py', 'atlas_gathering.py'):
+    shutil.copyfile(ROOT/name,root/name)
    (root/'runtime-context.json').write_text(json.dumps({'pid':123,'startTime':'45'}))
    def publish(kind,stamp,x):
     value={'kind':kind,'pid':123,'startTime':'45','capturedAt':stamp,'completedAt':stamp,'items':[{'id':kind,'actorName':'BP_'+kind,'location':{'x':x,'y':0,'z':0}}],'checks':[]}
@@ -80,7 +82,7 @@ class SchedulingTests(unittest.TestCase):
    root=Path(folder);(root/'runtime-context.json').write_text(json.dumps({'pid':0,'startTime':'0'}))
    q=atlas_gathering.Queue({'region':'DeepDesert','layers':['poi:resource:TitaniumOre']})
    tree=ast.parse((ROOT/'server.py').read_text(encoding='utf-8'));nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='collect_gathering_once']
-   scope={'gathering_queue':q,'ROOT':root,'json':json,'atlas_process':atlas_process,'atlas_runtime':types.SimpleNamespace(atlas_readers=types.SimpleNamespace(ensure=lambda r:self.fail('Must wait before helper reads')))}
+   scope={'gathering_queue':q,'POLAR':'PolarCap_1','REGIONS':{'DeepDesert':types.SimpleNamespace(folder=root)},'ROOT':root,'json':json,'atlas_process':atlas_process,'atlas_runtime':types.SimpleNamespace(atlas_readers=types.SimpleNamespace(ensure=lambda r:self.fail('Must wait before helper reads')))}
    exec(compile(ast.Module(body=nodes,type_ignores=[]),'bootstrap','exec'),scope);scope['collect_gathering_once']()
    self.assertEqual(q.retry,{});self.assertEqual(q.next(),('DeepDesert','TitaniumOre'))
  def test_optional_io_yields_to_waiting_core_read(self):

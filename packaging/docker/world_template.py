@@ -1,4 +1,5 @@
 """Read the stock Funcom world definition; preserve its map catalogue."""
+import copy
 import hashlib
 import ipaddress
 import json
@@ -30,6 +31,51 @@ def validate_profile(value):
 # Funcom adds these maps through setup/update_maps.sh, outside the base YAML.
 # Keep the verified allocation order used by its retail update.
 RETAIL_MAPS = ('CB_Halloween_Event_Shipwreck_01', 'CB_Dungeon_TheFacility', 'PolarCap_1')
+
+
+def preserve_retail_partition_ids(template, installed):
+    """Keep existing IDs for maps that Funcom first added through update_maps.sh."""
+    existing_by_id = {row['id']: (row['map'], row['dimension']) for row in installed}
+    retail_ids = {}
+    for identifier, identity in existing_by_id.items():
+        if identity[0] in RETAIL_MAPS:
+            if identity in retail_ids:
+                raise ValueError('Existing retail map partitions are ambiguous; review required.')
+            retail_ids[identity] = identifier
+
+    resolved = {}
+    assigned = set()
+    for row in template['partitions']:
+        identity = (row['map'], row['dimension'])
+        identifier = retail_ids.get(identity, row['id'])
+        if identifier in assigned or existing_by_id.get(identifier, identity) != identity:
+            raise ValueError(f'Partition {identifier} conflicts with the installed map catalogue; review required.')
+        resolved[row['id']] = identifier
+        assigned.add(identifier)
+
+    if all(upstream == existing for upstream, existing in resolved.items()):
+        return template
+
+    result = copy.deepcopy(template)
+    for row in result['partitions']:
+        row['id'] = resolved[row['id']]
+    result['partitions'].sort(key=lambda row: row['id'])
+    spec = result['world']['spec']
+    for group in spec['database']['template']['spec']['deployment']['spec']['worldPartitions']:
+        for partition in group['partitions']:
+            partition['id'] = resolved[partition['id']]
+    for item in spec['serverGroup']['template']['spec']['sets']:
+        if 'partitions' in item:
+            item['partitions'] = [resolved[identifier] for identifier in item['partitions']]
+    return result
+
+
+def installed_template(template, state):
+    """Reapply the saved partition layout when opening the same official package."""
+    plan = state.get('partitionPlan', {})
+    if plan.get('sha256') != template.get('sha256') or not plan.get('rows'):
+        return template
+    return preserve_retail_partition_ids(template, plan['rows'])
 
 
 def add_map_updates(world, script):

@@ -7,7 +7,7 @@ back over possible new gameplay.
 import json,time,uuid
 from pathlib import Path
 from world_update import NativeUpdate
-from world_template import read_template,fresh_partition_sql
+from world_template import installed_template, read_template,fresh_partition_sql
 
 TERMINAL={'done','rolled-back','failed-preflight'}
 
@@ -48,7 +48,7 @@ class NativeWorldRestart(NativeUpdate):
             self.phase('preparing-fresh-schema',freshOperation=uuid.uuid4().hex,
                        freshName=self.m.next_backup_name(self.s,time.time()),freshBackupId=uuid.uuid4().hex)
         image=next(tag for item in self.m.assets_state()['images'] if item['archive']=='battlegroup/server-db-utils.tar' for tag in item['tags'])
-        template=read_template()
+        template=installed_template(read_template(),self.s)
         if template['sha256']!=self.run['templateSha256']:raise ValueError('The installed official template changed during World Restart.')
         script='PARTITION_SQL = '+repr(fresh_partition_sql(template['partitions']))+'\n'+Path('/opt/dst-manager/fresh-world-job.py').read_text()
         job=self.e.create_migration_job(self.s['id'],image,self.s['database']['network'],self.state_volume(),self.s['database']['name'],
@@ -96,7 +96,7 @@ class NativeWorldRestart(NativeUpdate):
         if self.s.get('worldResearchRecovery',{}).get('phase','completed') not in {'completed','rolled-back','failed-preflight'}:raise ValueError('Resolve the research recovery before starting another World Restart.')
         if self.s.get('worldRestart'):self.s.setdefault('worldRestartHistory',[]).append(self.s['worldRestart'])
         self.assert_offline()
-        template=read_template()
+        template=installed_template(read_template(),self.s)
         self.s['worldRestart']={'id':self.s['operation']['id'],'world':self.s['worldId'],'phase':'preflight','startedAt':time.time(),
             'previousDesired':self.s.get('desiredState','stopped'),'templateSha256':template['sha256'],'committed':False}
         self.m.save(self.s)

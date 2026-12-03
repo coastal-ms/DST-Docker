@@ -193,16 +193,26 @@ class Engine:
                 'RestartPolicy':{'Name':'no'},'LogConfig':{'Type':'json-file','Config':{'max-size':'2m','max-file':'2'}}}})['Id']
 
     def remove_map_observer(self,identifier,project,partition):
-        if type(partition) is not int or partition not in {1,8}:raise ValueError('Invalid map observer partition.')
+        if type(partition) is not int or partition < 1:raise ValueError('Invalid map observer partition.')
         observed=self.assert_owned(identifier,project,'map-observer-'+str(partition))
+        if partition not in {1, 8} and (observed.get('Config', {}).get('Labels') or {}).get('io.dst.map') != 'PolarCap_1':
+            raise ValueError('Invalid map observer partition.')
         if observed['State']['Status']=='running':self.lifecycle(identifier,project,'stop')
         # Only this ephemeral observer is removed; no game or persistent volume.
         self.request('DELETE','/containers/'+identifier,expected=(204,))
 
-    def create_map_observer(self,project,partition,game,control_volume):
-        if not re.fullmatch(r'[a-f0-9]{32}',project) or type(partition) is not int or partition not in {1,8}:
+    def create_map_observer(self,project,partition,game,control_volume,map_name=None):
+        polar = map_name == 'PolarCap_1'
+        if (not re.fullmatch(r'[a-f0-9]{32}', project) or type(partition) is not int or partition < 1
+                or (not polar and (map_name is not None or partition not in {1, 8}))):
             raise ValueError('Invalid native map observer identity.')
         target=self.assert_owned(game,project,'game-'+str(partition))
+        if polar and (target.get('Config', {}).get('Labels') or {}).get('io.dst.map') != map_name:
+            raise EngineError('The selected game does not run Polar Sink.')
+        socket_target = 'polar' if polar else str(partition)
+        labels = {'io.dst.managed':'true','io.dst.project':project,'io.dst.component':'map-observer-'+str(partition)}
+        if polar:
+            labels['io.dst.map'] = map_name
         if target['State']['Status']!='running':raise ValueError('Start this map before its native observer.')
         own_volume=self.request('GET','/volumes/'+quote(control_volume,safe=''))
         if own_volume.get('Labels',{}).get('com.docker.compose.volume')!='dst-map-control':
@@ -212,8 +222,8 @@ class Engine:
         if definition.get('Config',{}).get('Labels',{}).get('io.dst.map-observer')!='true':
             raise ValueError('Build the packaged map observer image first.')
         return self.request('POST','/containers/create?name=dst-'+project+'-map-observer-'+str(partition),{
-            'Image':image,'Env':['DST_MAP_PARTITION='+str(partition)],
-            'Labels':{'io.dst.managed':'true','io.dst.project':project,'io.dst.component':'map-observer-'+str(partition)},
+            'Image':image,'Env':['DST_MAP_PARTITION='+socket_target],
+            'Labels':labels,
             'HostConfig':{'NetworkMode':'none','PidMode':'container:'+game,'ReadonlyRootfs':True,'Init':True,
                 'CapDrop':['ALL'],'CapAdd':['SYS_PTRACE','DAC_READ_SEARCH'],'GroupAdd':['10001'],
                 'SecurityOpt':['no-new-privileges:true'],'Memory':256*1024**2,'MemorySwap':256*1024**2,

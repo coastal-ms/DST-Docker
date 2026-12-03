@@ -70,7 +70,7 @@ print('native desktop fixture registered')
         self.assertEqual((prefix/'installation.json').read_bytes(),before)
 
     @unittest.skipUnless(os.geteuid()==0,'Requires isolated root ownership fixture')
-    def test_reused_installation_metadata_keeps_original_owner(self):
+    def test_reused_installation_keeps_release_directories_accessible_to_owner(self):
         self.bundle()
         prefix=self.root/'installed'
         first=self.run_installer('--prefix',str(prefix),'--non-interactive')
@@ -80,6 +80,16 @@ print('native desktop fixture registered')
         result=self.run_installer('--non-interactive')
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual((prefix/'installation.json').stat().st_uid,12345)
+        existing=(prefix/'current').resolve()
+        self.assertEqual((existing.stat().st_uid,existing.stat().st_gid,existing.stat().st_mode&0o777),(12345,12345,0o700))
+        self.assertEqual((existing.parent.stat().st_uid,existing.parent.stat().st_gid),(12345,12345))
+
+        self.bundle(archive(updater=b'# Different release\n'))
+        update=self.run_installer('--non-interactive')
+        self.assertEqual(update.returncode,0,update.stderr)
+        active=(prefix/'current').resolve()
+        self.assertNotEqual(active,existing)
+        self.assertEqual((active.stat().st_uid,active.stat().st_gid,active.stat().st_mode&0o777),(12345,12345,0o700))
 
     def test_existing_source_checkout_is_not_silently_reassigned(self):
         self.environment['DST_FIXTURE_EXISTING_SOURCE']=str(self.root/'checkout')

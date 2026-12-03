@@ -6,7 +6,7 @@ import types
 import unittest
 from unittest.mock import patch
 import world_update
-from world_template import add_map_updates
+from world_template import add_map_updates, installed_template, preserve_retail_partition_ids
 
 
 class Runtime:
@@ -42,6 +42,47 @@ class RetailMapUpdateTests(unittest.TestCase):
         self.assertIn('MaxParties=8', ini)
         self.assertEqual(add_map_updates(stock, script), {})
         self.assertEqual(len(groups), 4)
+
+
+    def test_promoted_retail_maps_keep_installed_ids_after_official_swap(self):
+        facility = 'CB_Dungeon_TheFacility'
+        shipwreck = 'CB_Halloween_Event_Shipwreck_01'
+        rows = [{'id': 36, 'map': facility, 'dimension': 0},
+                {'id': 37, 'map': shipwreck, 'dimension': 0},
+                {'id': 38, 'map': 'PolarCap_1', 'dimension': 0}]
+        groups = [{'map': row['map'], 'partitions': [{'id': row['id']}]} for row in rows]
+        sets = [{'map': row['map'], 'partitions': [row['id']]} for row in rows]
+        template = {'sha256': 'official-fixture', 'partitions': rows, 'world': {'spec': {
+            'database': {'template': {'spec': {'deployment': {'spec': {'worldPartitions': groups}}}}},
+            'serverGroup': {'template': {'spec': {'sets': sets}}},
+        }}}
+        installed = [{**rows[1], 'id': 36}, {**rows[0], 'id': 37}, rows[2]]
+
+        result = preserve_retail_partition_ids(template, installed)
+
+        self.assertEqual(result['partitions'], installed)
+        self.assertEqual(result['sha256'], template['sha256'])
+        self.assertEqual(template['partitions'], rows)
+        spec = result['world']['spec']
+        self.assertEqual(spec['serverGroup']['template']['spec']['sets'][0]['partitions'], [37])
+        self.assertEqual(spec['database']['template']['spec']['deployment']['spec']['worldPartitions'][0]['partitions'], [{'id': 37}])
+        self.assertIs(preserve_retail_partition_ids(result, installed), result)
+
+        state = {'partitionPlan': {'sha256': result['sha256'], 'rows': result['partitions']}}
+        self.assertEqual(installed_template(template, state), result)
+        different_package = {**template, 'sha256': 'different-package'}
+        self.assertIs(installed_template(different_package, state), different_package)
+
+    def test_genuine_conflicts_are_still_refused(self):
+        templates = (
+            {'id': 8, 'map': 'DeepDesert_1', 'dimension': 0},
+            {'id': 8, 'map': 'PolarCap_1', 'dimension': 1},
+        )
+        installed = [{'id': 8, 'map': 'Survival_1', 'dimension': 0},
+                     {'id': 38, 'map': 'PolarCap_1', 'dimension': 0}]
+        for row in templates:
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, 'Partition 8 conflicts'):
+                preserve_retail_partition_ids({'partitions': [row]}, installed)
 
 
 class TransactionTests(unittest.TestCase):
@@ -88,7 +129,7 @@ class TransactionTests(unittest.TestCase):
             def migrate(self):
                 self.phase('migrating-schema',schemaMayHaveChanged=True);rt.schema='new'
                 if rt.fault in {'migration','restore'}:rt.data['partial-schema-change']=True;raise ValueError('Official migration failed')
-            def sql(self,query):return '1'
+            def sql(self,query):return '[]' if 'json_agg(json_build_object' in query else '1'
             def demote(self):pass
             def prepare_generation(self,template,plan):
                 old=copy.deepcopy(self.s['services']);generation='d'*32
