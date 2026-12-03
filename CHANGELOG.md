@@ -1,5 +1,9 @@
 # DST Docker changelog
 
+## [1.1.6]
+
+- Show all 160 augmentation schematics and their remaining crafting uses in Research after granting them. Each max-level grant adds one use per schematic.
+
 ## [1.1.5]
 
 - Add Polar Sink terrain, player positions, Glacial Ice, and a Blizzards layer to Live Maps.
