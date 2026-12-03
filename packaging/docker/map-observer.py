@@ -60,7 +60,7 @@ class Server(socketserver.ThreadingUnixStreamServer):
 
 if __name__=='__main__':
     partition=os.environ['DST_MAP_PARTITION']
-    if partition not in {'1','8'}:raise ValueError('Unsupported map observation partition.')
+    if partition not in {'1', '8', 'polar'}:raise ValueError('Unsupported map observation target.')
     os.umask(0o007);path=Path('/control/game-'+partition+'.sock')
     path.unlink(missing_ok=True)
     server=Server(str(path),Handler);os.chown(path,-1,10001);path.chmod(0o660)

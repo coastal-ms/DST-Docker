@@ -3,7 +3,7 @@ import importlib.util
 import io
 import json
 import os
-import shutil
+from atlas_fixture import stage_server
 import sys
 import tempfile
 import threading
@@ -21,7 +21,7 @@ import atlas_preferences
 
 def service(root, settings):
     root.mkdir(exist_ok=True)
-    shutil.copyfile(ROOT / 'server.py', root / 'server.py')
+    stage_server(ROOT, root)
     with patch.dict(os.environ, {'DST_ATLAS_APP_ROOT': str(root), 'DST_ATLAS_SNAPSHOT_ROOT': str(root), 'DST_ATLAS_PREFERENCES_ROOT': str(settings)}):
         spec = importlib.util.spec_from_file_location('live_fixture', root / 'server.py')
         value = importlib.util.module_from_spec(spec)

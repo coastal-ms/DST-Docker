@@ -16,7 +16,7 @@ from connection_services import queue_spec
 from engine import EngineError
 from game_plan import plan_world
 from scale_protocol import native_director_ini,classic_automatic_maps
-from world_template import merge_instancing_modes,read_template
+from world_template import merge_instancing_modes,preserve_retail_partition_ids,read_template
 
 TERMINAL={'completed','rolled-back','failed-preflight'}
 
@@ -223,6 +223,11 @@ class NativeUpdate:
                 time.sleep(1)
             self.phase('validating',stageId=update['id'])
             root=Path('/assets/staged')/update['id'];template=read_template(root/'server/scripts/setup/templates/world-template.yaml')
+            installed = json.loads(self.sql(
+                "SELECT coalesce(json_agg(json_build_object('id',partition_id,'map',map,"
+                "'dimension',dimension_index)),'[]'::json) FROM dune.world_partition"
+            ))
+            template = preserve_retail_partition_ids(template, installed)
             report=json.loads((root/'install-state.json').read_text())
             plan=plan_world(self.s['id'],self.s['profile'],template,report,self.s['database'],self.s.get('mapMemoryOverrides'),self.s.get('memorySwap'))
             if with_tanks:self.validate_tank_plan(plan)

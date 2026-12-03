@@ -190,6 +190,30 @@ class EngineTests(unittest.TestCase):
         self.assertEqual([mount['Target'] for mount in spec['HostConfig']['Mounts']],['/control'])
         self.assertNotIn('/var/run/docker.sock',json.dumps(spec))
 
+    def test_polar_reader_uses_the_owned_map_label_and_its_own_socket(self):
+        project = 'a' * 32
+        class PolarEngine(RecordingEngine):
+            def request(self, method, path, body=None, expected=None, timeout=30):
+                self.calls.append((method, path, body))
+                if path.startswith('/containers/') and path.endswith('/json'):
+                    return {'State': {'Status': 'running'}, 'Config': {'Labels': self.labels}}
+                if path.startswith('/volumes/'):
+                    return {'Labels': {'com.docker.compose.volume': 'dst-map-control'}}
+                if path.startswith('/images/'):
+                    return {'Config': {'Labels': {'io.dst.map-observer': 'true'}}}
+                return {'Id': 'b' * 64}
+        labels = {'io.dst.managed': 'true', 'io.dst.project': project, 'io.dst.component': 'game-38'}
+        client = PolarEngine({**labels, 'io.dst.map': 'PolarCap_1'})
+        client.create_map_observer(project, 38, 'polar-game', 'control', map_name='PolarCap_1')
+        spec = next(body for method, path, body in client.calls if '/containers/create?' in path)
+        self.assertEqual(spec['Env'], ['DST_MAP_PARTITION=polar'])
+        self.assertEqual(spec['Labels']['io.dst.map'], 'PolarCap_1')
+        self.assertEqual(spec['HostConfig']['PidMode'], 'container:polar-game')
+        wrong_map = PolarEngine({**labels, 'io.dst.map': 'CB_Dungeon_TheFacility'})
+        with self.assertRaises(engine.EngineError):
+            wrong_map.create_map_observer(project, 38, 'other-game', 'control', map_name='PolarCap_1')
+        self.assertFalse(any(method == 'POST' for method, _, _ in wrong_map.calls))
+
     def test_map_reader_cannot_join_a_foreign_game_or_an_arbitrary_partition(self):
         client=RecordingEngine({'io.dst.managed':'true','io.dst.project':'foreign','io.dst.component':'game-8'})
         with self.assertRaises(engine.EngineError):client.create_map_observer('a'*32,8,'foreign-game','control')

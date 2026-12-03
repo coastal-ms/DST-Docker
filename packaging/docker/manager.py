@@ -17,7 +17,7 @@ import struct
 from datetime import datetime
 from core_services import director_login_files, service_specs, game_spec
 from engine import Engine, EngineError
-from world_template import read_template, validate_profile, fresh_partition_sql
+from world_template import installed_template, read_template, validate_profile, fresh_partition_sql
 from game_plan import plan_world, public_plan
 from connection_services import ensure_tls, queue_spec
 from rmq_commands import publish as publish_commands, publish_courier
@@ -650,7 +650,7 @@ def resume_interrupted_restore(state,engine):
 def validate_connection_plan(state):
     if state['phase']!='database-ready' or not state.get('partitionsPrepared'):
         raise ValueError('Prepare the world database and layout first.')
-    template=read_template()
+    template=installed_template(read_template(),state)
     plan=plan_world(state['id'],state['profile'],template,assets_state(),state['database'],state.get('mapMemoryOverrides'),state.get('memorySwap'))
     previous=state.get('worldPlan')
     if previous:
@@ -761,7 +761,7 @@ def refresh_core_adapters(state,engine):
         if observed['State']['Status'] not in {'created','exited'}:raise ValueError('Every world service must finish stopping first.')
     current=engine.read_director_config(state['services']['director']['id'],state['id']).decode()
     config=native_director_ini(current,state['worldPlan'],state.get('manualPins'),state.get('mapModes'))
-    specifications=service_specs(state['worldPlan'],read_template(),read_credentials(state))
+    specifications=service_specs(state['worldPlan'],installed_template(read_template(),state),read_credentials(state))
     specifications['director']['files']['Tools/Battlegroups/Director/BattlegroupDirector/director_config.ini']['data']=config
     for component in ['director','text-router']:
         entry=state['services'][component];old=entry['id'];spec=specifications[component];files=spec.pop('files')
@@ -782,7 +782,7 @@ def prepare_services(state,engine):
     credentials=read_credentials(state)
     prepare_scaler(state,engine)
     credentials=read_credentials(state)
-    template=read_template()
+    template=installed_template(read_template(),state)
     if not state.get('memoryBalancingEnabled', True):
         source=template['world']['spec']['utilities']['director']['spec']['configFiles']['files']['director.ini']
         state['classicAutomaticMaps']=classic_automatic_maps(source);save(state)
@@ -1036,7 +1036,11 @@ def prepare_map_observers(state,engine):
     control=next(mount['Name'] for mount in own['Mounts'] if mount.get('Destination')=='/map-control' and mount.get('Type')=='volume')
     image=engine.request('GET','/images/dst-docker-map-observer%3Alocal/json')['Id']
     entries=state.setdefault('mapObservers',{})
-    for partition in [1,8]:
+    targets = {1: None, 8: None}
+    for game in (state.get('worldPlan') or {}).get('games', []):
+        if game['map'] == 'PolarCap_1':
+            targets[game['partition']] = 'PolarCap_1'
+    for partition, map_name in targets.items():
         component='game-'+str(partition);game=state.get('services',{}).get(component)
         if not game or not game.get('id'):continue
         observed=engine.assert_owned(game['id'],state['id'],component)
@@ -1051,7 +1055,7 @@ def prepare_map_observers(state,engine):
             if entry.get('gameStartedAt')!=observed['State']['StartedAt'] and helper['State']['Status']=='running':
                 engine.lifecycle(entry['id'],state['id'],'stop')
         else:
-            identifier=engine.create_map_observer(state['id'],partition,game['id'],control)
+            identifier=engine.create_map_observer(state['id'], partition, game['id'], control, map_name=map_name)
             entry={'id':identifier,'gameId':game['id']};entries[component]=entry;save(state)
         engine.lifecycle(entry['id'],state['id'],'start')
         entry['gameStartedAt']=observed['State']['StartedAt'];save(state)
@@ -1633,7 +1637,7 @@ def set_network(state,engine,request):
     profile=network_profile(state,request)
     if profile==state['profile'] and state['worldPlan']['ports']['rmq-game']==31982:return
     # Reject an incompatible package before stopping a healthy world.
-    template=read_template()
+    template=installed_template(read_template(),state)
     if template['sha256']!=state['worldPlan']['templateSha256']:
         raise ValueError('The installed game package changed; review the server update before changing network settings.')
     plan_world(state['id'],profile,template,assets_state(),state['database'],state.get('mapMemoryOverrides'),state.get('memorySwap'))
@@ -1656,7 +1660,7 @@ def reconfigure_address(state,engine,profile):
             observed=engine.assert_owned(entry['id'],state['id'],component)
             if entry['phase']!='prepared' or observed['State']['Status'] not in {'exited','created'}:
                 raise ValueError('Wait for every component to finish stopping before changing its address.')
-    template=read_template()
+    template=installed_template(read_template(),state)
     if template['sha256']!=state['worldPlan']['templateSha256']:
         raise ValueError('The installed game package changed; review the server update before changing network settings.')
     # Preserve the actual installed INI, including deliberate manual changes.
@@ -1942,7 +1946,7 @@ def dispatch(request, engine=None, *, resume_running_only=False):
             'memoryBalancingEnabled':state.get('memoryBalancingEnabled',True)}
         if action=='scale.get':
             if not state.get('worldId') or not state.get('worldPlan'):raise ValueError('The world is not prepared.')
-            return scale_snapshot(state,read_template(),(STATE/'dune-app.password').read_text())
+            return scale_snapshot(state,installed_template(read_template(),state),(STATE/'dune-app.password').read_text())
         if action=='maps.policy':return map_policy(state,engine)
         if action=='world-restart.status':return world_restart.snapshot(state)
         if action=='world-restart.research-audit':return world_research.audit(world_restart.NativeWorldRestart(state,engine,sys.modules[__name__]).sql,state.get('worldRestart',{}).get('researchSnapshot'))

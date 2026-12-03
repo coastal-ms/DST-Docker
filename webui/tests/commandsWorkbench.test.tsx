@@ -131,6 +131,25 @@ describe('Contextual Commands workbench', () => {
     expect(api).not.toHaveBeenCalled()
   })
 
+  it('remembers dismissal of a finished update and shows a later update', () => {
+    vi.stubEnv('VITE_DST_EDITION', 'docker')
+    state.search = 'task=updates'
+    state.data!.state.operation = { id: 'a'.repeat(32), action: 'updates.apply', phase: 'failed', error: 'Previous version restored.' }
+    const view = render(<Commands />)
+    expect(screen.getByRole('alert')).toHaveTextContent('Previous version restored.')
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss server update status' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    view.unmount()
+    const returned = render(<Commands />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    state.data!.state.operation = { id: 'b'.repeat(32), action: 'updates.apply', phase: 'running', message: 'Downloading server update' }
+    returned.rerender(<Commands />)
+    expect(screen.getByRole('status', { name: 'Server update status' })).toHaveTextContent('Downloading server update')
+    expect(screen.queryByRole('button', { name: 'Dismiss server update status' })).not.toBeInTheDocument()
+    expect(api).not.toHaveBeenCalled()
+  })
+
   it('opens server updates directly from Classic without running an operation', () => {
     localStorage.removeItem(COMMAND_DECK_KEY)
     state.search = 'task=updates'

@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useApi } from '../../hooks/useApi'
 import { Icon } from '../../components/Icon'
 
+const DISMISSED_UPDATE_KEY = 'dst-docker-dismissed-server-update'
+
 type Operation = { id: string; phase: string; message?: string; error?: string }
 type Progress = {
   available: boolean
@@ -31,6 +33,9 @@ function Output({ text }: { text: string }) {
 export function DockerUpdateProgress({ operation }: { operation?: Operation }) {
   const [expanded, setExpanded] = useState(false)
   const [follow, setFollow] = useState(operation?.phase === 'running')
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem(DISMISSED_UPDATE_KEY) } catch { return null }
+  })
   const id = useId()
   const query = new URLSearchParams({ output: expanded ? '1' : '0' })
   if (operation?.id) query.set('operationId', operation.id)
@@ -43,9 +48,12 @@ export function DockerUpdateProgress({ operation }: { operation?: Operation }) {
   useEffect(() => {
     setFollow(progress.data?.running ?? operation?.phase === 'running')
   }, [progress.data?.running, operation?.phase])
-  const data = progress.data
+  const data = !operation?.id || progress.data?.operationId === operation.id ? progress.data : undefined
   if (!data?.available && !operation && !progress.error) return null
   const running = operation?.phase === 'running' || data?.running
+  const operationId = operation?.id || data?.operationId
+  const canDismiss = !running && Boolean(operationId)
+  if (canDismiss && dismissed === operationId) return null
   const failed = !running && (data?.status === 'failed' || ['failed', 'interrupted'].includes(operation?.phase ?? ''))
   const label = running && !data?.running ? operation?.message || 'Updating server' : data?.label || (operation?.phase === 'completed' ? 'Update complete' : 'Server update')
   return <section className={`card p-3 mb-4 text-sm ${failed ? 'border-danger/40' : ''}`} aria-label="Server update status">
@@ -55,6 +63,11 @@ export function DockerUpdateProgress({ operation }: { operation?: Operation }) {
       <button type="button" className="text-accent underline underline-offset-4" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(value => !value)}>
         {expanded ? 'Hide details' : 'Details'}
       </button>
+      {canDismiss && operationId && <button type="button" className="btn btn-ghost text-xs" aria-label="Dismiss server update status" onClick={() => {
+        setDismissed(operationId)
+        setExpanded(false)
+        try { localStorage.setItem(DISMISSED_UPDATE_KEY, operationId) } catch { /* Still dismissed for this view. */ }
+      }}>Dismiss</button>}
     </div>
     {failed && (data?.error || operation?.error) && <p role="alert" className="mt-2 text-danger">{data?.error || operation?.error}</p>}
     {progress.error && <p role="alert" className="mt-2 text-danger">Progress could not be refreshed. {progress.error}</p>}

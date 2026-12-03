@@ -55,7 +55,8 @@ $result=Invoke-DuneSqlQuery -Ip docker -Sql ([IO.File]::ReadAllText($SqlFile)) -
 $result | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $OutputFile -Encoding utf8
 if(-not $result.ok){throw $result.error}
 '''
-    for folder in [root,root/'hagga']:
+    for folder in [root, root/'hagga', root/'polar']:
+        folder.mkdir(exist_ok=True)
         (folder/'query.ps1').write_text(query)
         (folder/'remote.ps1').write_text('''param([Parameter(Mandatory)][string]$CommandFile,[Parameter(Mandatory)][string]$OutputFile,[int]$Timeout=25,[string]$InputFile)
 $ErrorActionPreference='Stop'
