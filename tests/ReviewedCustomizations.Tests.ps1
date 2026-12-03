@@ -15,6 +15,19 @@ AfterAll {
     Remove-Item function:global:Invoke-DuneVerifiedSafetyBackup -ErrorAction SilentlyContinue
 }
 Describe 'Reviewed ordinary customizations' {
+    It 'maps max augmentation grants only to gradeable augmentation schematics' {
+        $recipes = @(Get-DuneReviewedCustomization MaxAugmentationSchematics).recipeEntries
+        $recipes.Count | Should -Be 160
+        $items = Get-Content (Join-Path (Get-DstRepoRoot) 'app/data/item-catalog.json') -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($recipe in $recipes) {
+            $recipe.BaseRecipeId.Name | Should -Match '^T6_Augment_.*_Recipe$'
+            $template = $recipe.BaseRecipeId.Name -replace '_Recipe$','_Schematic'
+            $items.items[$template].gradeable | Should -BeTrue -Because $template
+            $recipe.m_QualityLevel | Should -Be 5
+            $recipe.m_NumberOfRecipeUses | Should -Be 1
+            $recipe.m_bIsLimitedUseRecipe | Should -BeTrue
+        }
+    }
     It 'does not attach finite charge counts to repeatable recipe unlocks' {
         $recipes = (Get-DuneReviewedCustomization ObservedSchematicRecipes).recipeEntries
         $repeatable = @($recipes | Where-Object { -not $_.m_bIsLimitedUseRecipe })
@@ -43,7 +56,10 @@ Describe 'Reviewed ordinary customizations' {
         $swatch = (Get-DuneReviewedCustomization ObservedCharacterSwatches).customizationIds[0]
         $gear = (Get-DuneReviewedCustomization ObservedGearAppearances).customizationIds[0]
         $recipe = (Get-DuneReviewedCustomization ObservedSchematicRecipes).recipeEntries[0]
-        $ownership = Get-DuneSoloCosmeticOwnership @{cosmetics=@{available=$true;unlocked=@();pending=@();customizations=@($swatch,$gear);recipeKeys=@("$($recipe.BaseRecipeId.Name)|$($recipe.m_QualityLevel)")}}
+        $inspection = @{cosmetics=@{available=$true;unlocked=@();pending=@();customizations=@($swatch,$gear);recipeKeys=@("$($recipe.BaseRecipeId.Name)|$($recipe.m_QualityLevel)")}}
+        (Get-DuneSoloCosmeticOwnership $inspection).reviewedCounts.ObservedSchematicRecipes.remaining | Should -Be 717
+        $inspection.cosmetics.researchKeys = @("RCP_$($recipe.BaseRecipeId.Name)")
+        $ownership = Get-DuneSoloCosmeticOwnership $inspection
         $ownership.reviewedCounts.ObservedCharacterSwatches.remaining | Should -Be 310
         $ownership.reviewedCounts.ObservedGearAppearances.remaining | Should -Be 400
         $ownership.reviewedCounts.ObservedSchematicRecipes.remaining | Should -Be 716
@@ -151,6 +167,23 @@ Describe 'Reviewed ordinary customizations' {
         $result = Invoke-DunePlayerReviewedCustomization fixture 1 2 3 ObservedCharacterSwatches
         $result.ok | Should -BeFalse
         $result.error | Should -Match '301 remain'
+    }
+    It 'does not mistake existing recipe ownership for a confirmed reissue after a lost response' {
+        Mock Invoke-DuneSqlQuery { if ($ReadOnly) { @{ok=$true} } else { @{ok=$false;error='timeout'} } }
+        Mock ConvertTo-DuneRowMaps { ,@(@{total='160';owned='160'}) }
+        $result = Invoke-DunePlayerReviewedCustomization fixture 1 2 3 MaxAugmentationSchematics
+        $result.ok | Should -BeFalse
+        $result.error | Should -Match 'check remaining uses before granting again'
+        Should -Invoke Invoke-DuneSqlQuery -Times 1 -ParameterFilter { -not $ReadOnly }
+    }
+    It 'reports exhausted recipe grants separately from preserved recipes' {
+        Mock Invoke-DuneSqlQuery {
+            if ($ReadOnly) { @{ok=$true;columns=@('total','owned');rows=,@('717','717')} }
+            else { ConvertFrom-DunePsqlCsv -Output "added`n2`n" -MaxRows 1 }
+        }
+        $result = Invoke-DunePlayerReviewedCustomization fixture 1 2 3 ObservedSchematicRecipes
+        $result.ok | Should -BeTrue
+        $result.message | Should -Match '2 missing or exhausted recipes granted; 715 preserved'
     }
 }
 
