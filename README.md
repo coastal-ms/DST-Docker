@@ -98,7 +98,7 @@ In the Windows hosting window, **6 - Choose browser** saves your choice of syste
 
 ### WSL RAM limit
 
-On Windows, open **Settings > WSL RAM limit** to choose a lower RAM ceiling in GiB, or restore the WSL default of 50% of Windows RAM. Select **Save WSL RAM limit**. Other WSL settings are preserved, and the server keeps running. The limit applies to all WSL 2 distributions after WSL restarts; the page shows when a restart is pending. Adjust per-map allocations to fit the smaller ceiling before restarting.
+On Windows, open **Settings > WSL RAM limit** to raise or lower the RAM ceiling in GiB, or restore WSL's default of 50% of Windows RAM. Allow for the combined map limits, supporting services and Linux headroom while leaving RAM for Windows and other apps. Select **Save WSL RAM limit**, then use **Commands > Restart WSL** when the server is empty and other WSL distributions and Docker workloads are closed. DST stops its containers cleanly, restarts the shared WSL VM and reopens the host. Check **Settings > WSL RAM limit** for the effective ceiling before starting extra maps. A separately configured server RAM budget still applies.
 
 ### Chrome: video freezes while the portal is visible
 

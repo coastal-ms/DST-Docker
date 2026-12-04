@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api } from '../src/api/client'
 import { DockerHostControls } from '../src/pages/commands/DockerHostControls'
 const state = vi.hoisted(() => ({ role: 'owner' }))
@@ -55,6 +55,21 @@ describe('WSL host controls', () => {
     await screen.findByText(/Desktop shortcut created/)
     expect(api).toHaveBeenCalledWith('/api/docker/host', expect.objectContaining({ body: JSON.stringify({ action: 'shortcut' }) }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+  it('confirms the WSL VM restart and waits for a new boot before reporting success', async () => {
+    let bootId = 'old-boot'
+    vi.mocked(api).mockImplementation(async (_, options) => {
+      if (options?.method === 'POST') { bootId = 'new-boot'; return { accepted: true } as never }
+      return { available: true, message: 'Ready', bootId } as never
+    })
+    render(<DockerHostControls />)
+    const button = screen.getByRole('button', { name: 'Restart WSL' })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+    expect(api).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Restart WSL' }))
+    await screen.findByText(/WSL restarted. Check the effective ceiling/)
+    expect(api).toHaveBeenCalledWith('/api/docker/host', expect.objectContaining({method:'POST',body:JSON.stringify({action:'memory.restart',confirmation:'RESTART WSL'})}))
   })
   it('does not expose owner host actions to an admin', () => {
     state.role = 'admin';render(<DockerHostControls />)

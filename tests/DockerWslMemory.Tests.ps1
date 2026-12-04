@@ -27,6 +27,11 @@ Describe 'WSL memory settings transport' {
         & $script:handlers['POST /api/docker/host'] $null $null @{} @{action='memory.set';memoryGiB=$null}
         Should -Invoke Invoke-DuneDockerManager -Times 1 -ParameterFilter {$Request.action -ceq 'memory.set' -and $null -eq $Request.memoryGiB}
     }
+    It 'forwards the confirmed WSL restart through the Owner host route' {
+        & $script:handlers['POST /api/docker/host'] $null $null @{} @{action='memory.restart';confirmation='RESTART WSL'}
+        Should -Invoke Invoke-DuneDockerManager -Times 1 -ParameterFilter {$HostSession -and $Request.action -ceq 'memory.restart' -and $Request.confirmation -ceq 'RESTART WSL'}
+        Should -Invoke Write-DuneError -Times 0
+    }
     It 'rejects missing string and boolean limits before invoking the host' {
         foreach($body in @(@{action='memory.set'},@{action='memory.set';memoryGiB='24'},@{action='memory.set';memoryGiB=$true})) {
             & $script:handlers['POST /api/docker/host'] $null $null @{} $body

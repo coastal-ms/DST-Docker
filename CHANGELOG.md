@@ -1,5 +1,9 @@
 # DST Docker changelog
 
+## [1.1.7]
+
+- Apply the saved WSL RAM limit from Commands with a full WSL restart and verify the effective ceiling after startup.
+
 ## [1.1.6]
 
 - Show all 160 augmentation schematics and their remaining crafting uses in Research after granting them. Each max-level grant adds one use per schematic.

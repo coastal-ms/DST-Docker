@@ -24,6 +24,7 @@ import uuid
 
 WSL='/mnt/c/Windows/System32/wsl.exe'
 POWERSHELL='/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+BOOT_ID=Path('/proc/sys/kernel/random/boot_id')
 BROWSERS={'default':'System default','chrome':'Google Chrome','edge':'Microsoft Edge','firefox':'Mozilla Firefox'}
 
 def run(args,**kwargs):
@@ -232,9 +233,49 @@ $link.Save()
 Write-Output $path
 """.replace('SOURCEICON',ps_literal(icon)).replace('MARKER',ps_literal(marker)).replace('ARGUMENTS',ps_literal(arguments)).replace('ALTERNATENAME',ps_literal('DST Docker ('+suffix+').lnk'))
         return windows_script(script)
-    def shutdown(self,state):
+    def assert_wsl_restart_safe(self):
+        if any(name.casefold()!=self.config['distribution'].casefold() for name in running_distros()):
+            raise ValueError('Another WSL distribution is running. Close it before restarting WSL from DST.')
+
+    def memory_settings(self,value):
+        import wsl_memory
+        current=int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemTotal:')))*1024
+        boot_id=BOOT_ID.read_text().strip()
+        return wsl_memory.settings(windows_script,self.directory,current,boot_id,value)
+
+    def restart_wsl(self):
+        distribution=self.config['distribution']
+        source=Path(self.config['source'])/'packaging/docker/host_session.py'
+        arguments=subprocess.list2cmdline(['-d',distribution,'-u','root','--','python3',str(source),'desktop','--root',str(self.root),'--no-browser'])
+        script=r"""$ErrorActionPreference='Stop'
+$wsl=Join-Path $env:WINDIR 'System32\wsl.exe'
+$running=@(& $wsl --list --running --quiet | ForEach-Object { ($_ -replace [char]0,'').Trim() } | Where-Object { $_ })
+if($LASTEXITCODE -ne 0 -or @($running | Where-Object { $_ -ine DISTRO }).Count){throw 'Another WSL distribution is running or WSL status could not be verified.'}
+& $wsl --shutdown
+if($LASTEXITCODE -ne 0){throw 'WSL did not shut down.'}
+Start-Process -FilePath $wsl -ArgumentList ARGUMENTS
+""".replace('DISTRO',ps_literal(distribution)).replace('ARGUMENTS',ps_literal(arguments))
+        encoded=base64.b64encode(script.encode('utf-16le')).decode('ascii')
+        # The Windows parent survives the WSL shutdown it requested.
+        windows_script("Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "
+                       +ps_literal('-NoLogo -NoProfile -NonInteractive -EncodedCommand '+encoded))
+
+    @staticmethod
+    def assert_empty_world(state):
+        if not isinstance(state.get('services'),list):
+            raise ValueError('Map status is unavailable. Wait before restarting WSL.')
+        for service in state['services']:
+            if not service.get('component','').startswith('game-') or service.get('state') in {'created','exited','dead'}:
+                continue
+            if type(service.get('players')) is not int or service['players']!=0:
+                raise ValueError('Wait until the maps are empty and player status is available before restarting WSL.')
+
+    def shutdown(self,state,restart=False):
         try:
             time.sleep(.5)
+            if restart:
+                self.assert_wsl_restart_safe()
+                self.assert_empty_world(self.manager('status'))
             resume_path=self.directory/'resume.json'
             previous=json.loads(resume_path.read_text()) if resume_path.exists() else {}
             write_json(resume_path,{'world':state.get('projectId'),'resume':state.get('desiredState')=='running' or (previous.get('world')==state.get('projectId') and previous.get('resume',False))})
@@ -256,6 +297,11 @@ Write-Output $path
             time.sleep(3)
             if owned:self.docker('stop','--time','120',*owned,timeout=240)
             if self.containers():raise ValueError('A Docker workload is still running; WSL remains running. Use the DST icon to reopen the console.')
+            if restart:
+                self.assert_wsl_restart_safe()
+                self.progress('restarting-wsl','DST containers stopped. Restarting the WSL VM and reopening DST...')
+                self.restart_wsl()
+                return
             self.progress('shutting-down-wsl','DST containers stopped. Stopping the DST WSL distribution. Use the DST Docker icon to start again.')
             # All owned containers are stopped before the host-level request.
             network_restart=(self.directory/'lan-settings.json').exists()
@@ -282,7 +328,7 @@ Write-Output $path
             threading.Thread(target=self.recover_console,args=(request['browser'],),daemon=True).start()
             return {'accepted':True}
         if action=='status':
-            with self.lock:return {'available':True,'platform':'wsl','phase':self.phase,'message':self.message,'busy':self.busy,'localMenuAvailable':bool(getattr(self,'menu_thread',None) and self.menu_thread.is_alive())}
+            with self.lock:return {'available':True,'platform':'wsl','phase':self.phase,'message':self.message,'busy':self.busy,'bootId':BOOT_ID.read_text().strip(),'localMenuAvailable':bool(getattr(self,'menu_thread',None) and self.menu_thread.is_alive())}
         if action=='network.get':return self.network_info(request.get('publicIp'))
         if action=='loopback.get':
             import wsl_loopback
@@ -314,25 +360,28 @@ Write-Output $path
         if action in {'memory.get','memory.set'}:
             import wsl_memory
             if action=='memory.set' and 'memoryGiB' not in request:raise ValueError('Choose a RAM limit or the WSL default.')
-            current=int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemTotal:')))*1024
-            boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
             with self.lock:
-                return wsl_memory.settings(windows_script,self.directory,current,boot_id,request.get('memoryGiB') if action=='memory.set' else wsl_memory.READ)
+                if action=='memory.set' and self.busy:raise ValueError('Wait for the current host operation before changing the WSL RAM limit.')
+                return self.memory_settings(request.get('memoryGiB') if action=='memory.set' else wsl_memory.READ)
         if action=='shortcut':
             with self.lock:
                 if self.busy:raise ValueError('Wait for host shutdown before recreating a shortcut.')
             return {'path':self.shortcut()}
-        if action=='shutdown':
-            if request.get('confirmation')!='SHUT DOWN HOST':raise ValueError('Confirm the host shutdown.')
+        if action in {'shutdown','memory.restart'}:
+            restart=action=='memory.restart'
+            if request.get('confirmation')!=('RESTART WSL' if restart else 'SHUT DOWN HOST'):raise ValueError('Confirm the WSL host operation.')
             with self.lock:
                 if self.busy:raise ValueError('Host shutdown is already in progress.')
                 self.busy=True
-            try:state=self.preflight()
+            try:
+                if restart:self.assert_wsl_restart_safe()
+                state=self.preflight()
+                if restart:self.assert_empty_world(state)
             except Exception:
                 with self.lock:self.busy=False
                 raise
             self.shutdown_finished.clear()
-            threading.Thread(target=self.shutdown,args=(state,),daemon=True).start()
+            threading.Thread(target=self.shutdown,args=(state,restart),daemon=True).start()
             return {'accepted':True}
         raise ValueError('Choose a supported host action.')
     def change_loopback(self,change,operation):

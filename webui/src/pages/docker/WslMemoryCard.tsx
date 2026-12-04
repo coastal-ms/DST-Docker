@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api } from '../../api/client'
 import { CollapsibleCard } from '../../components/CollapsibleCard'
 
-type Settings = { platform: string; available: boolean; message?: string; configuredGiB?: number | null; configuredValue?: string | null; useDefault?: boolean; currentMemoryGiB?: number; defaultMemoryGiB?: number; maxMemoryGiB?: number; restartRequired?: boolean }
+type Settings = { platform: string; available: boolean; message?: string; configuredGiB?: number | null; configuredValue?: string | null; useDefault?: boolean; currentMemoryGiB?: number; defaultMemoryGiB?: number; maxMemoryGiB?: number; restartRequired?: boolean; limitVerified?: boolean; restartedWithDifferentLimit?: boolean }
 export function WslMemoryCard() {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [useDefault, setUseDefault] = useState(true)
@@ -33,8 +33,10 @@ export function WslMemoryCard() {
       <p className="text-sm text-text-muted">WSL currently reports {settings.currentMemoryGiB?.toFixed(1)} GiB RAM. This is a ceiling, not reserved RAM.</p>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={useDefault} disabled={busy} onChange={event => setUseDefault(event.target.checked)} />Use WSL default (50% of Windows RAM: {settings.defaultMemoryGiB?.toFixed(1)} GiB)</label>
       {!useDefault && <label className="block text-sm">RAM limit (GiB)<input type="number" className="map-management-input ml-2 w-24" min="1" max={settings.maxMemoryGiB} step="1" required value={limit} disabled={busy} onChange={event => setLimit(event.target.value)} /></label>}
-      <p className="text-sm text-text-muted">Applies to all WSL 2 distributions after a WSL restart. Saving keeps the current server running. Adjust map allocations to fit the new limit before restarting.</p>
-      {settings.restartRequired && !message && <p role="status" className="text-sm text-warning">Saved limit: {settings.useDefault ? 'WSL default' : `${settings.configuredValue}`}. WSL restart pending.</p>}
+      <p className="text-sm text-text-muted">Choose a ceiling high enough for all the maps you want running together, plus supporting services and Linux headroom. Leave RAM for Windows and your game client.</p>
+      {settings.restartedWithDifferentLimit && <p role="alert" className="text-sm text-warning">WSL restarted, but its measured ceiling differs from the saved limit. Check your WSL configuration and the reported RAM above before starting extra maps.</p>}
+      {settings.restartRequired && <p className="text-sm text-warning">Saved limit: {settings.useDefault ? 'WSL default' : settings.configuredValue}. {settings.restartedWithDifferentLimit ? 'WSL has not applied the saved limit.' : 'WSL restart pending.'} <a className="underline" href="/commands#windows-host-controls">Restart WSL in Commands</a></p>}
+      {!settings.useDefault && settings.limitVerified && <p className="text-sm text-success">WSL is using the saved {settings.configuredGiB} GiB limit.</p>}
       <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save WSL RAM limit'}</button>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       {message && <p role="status" className="text-sm text-success">{message}</p>}
