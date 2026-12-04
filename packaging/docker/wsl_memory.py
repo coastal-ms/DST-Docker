@@ -91,4 +91,14 @@ def settings(windows_script,directory,current_bytes,boot_id,memory=READ):
             write_json(marker,{'bootId':boot_id,'sha256':hashlib.sha256(raw).hexdigest()})
     pending=json.loads(marker.read_text()) if marker.exists() else {}
     value=memory_value(decode(raw)[0])
-    return {'available':True,'platform':'wsl','configuredGiB':memory_gib(value),'configuredValue':value,'useDefault':value is None,'currentMemoryGiB':current_bytes/GIB,'defaultMemoryGiB':physical/GIB/2,'maxMemoryGiB':maximum,'restartRequired':pending.get('bootId')==boot_id and pending.get('sha256')==hashlib.sha256(raw).hexdigest()}
+    configured=memory_gib(value)
+    expected=configured if value is not None else physical/GIB/2
+    current=current_bytes/GIB
+    # MemTotal excludes the kernel's reserved memory and is slightly below the configured ceiling.
+    matches=expected is not None and expected-1.5<=current<=expected+.25
+    saved_boot=pending.get('bootId') if pending.get('sha256')==hashlib.sha256(raw).hexdigest() else None
+    return {'available':True,'platform':'wsl','configuredGiB':configured,'configuredValue':value,'useDefault':value is None,
+            'currentMemoryGiB':current,'defaultMemoryGiB':physical/GIB/2,'maxMemoryGiB':maximum,
+            'restartRequired':saved_boot==boot_id or (expected is not None and not matches),
+            'limitVerified':matches and saved_boot!=boot_id,
+            'restartedWithDifferentLimit':bool(saved_boot and saved_boot!=boot_id and not matches)}

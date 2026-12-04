@@ -48,6 +48,20 @@ class WslMemoryTests(unittest.TestCase):
             call=Mock(side_effect=[json.dumps({'content':'','physicalBytes':80*memory.GIB}),'failed'])
             with self.assertRaises(ValueError):memory.settings(call,Path(folder),40*memory.GIB,'boot',24)
             self.assertFalse((Path(folder)/'wsl-memory-pending.json').exists())
+
+    def test_above_default_ceiling_still_requires_action_after_an_ineffective_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory=Path(folder)
+            raw=b'[wsl2]\nmemory=55GB\n'
+            def read(content):
+                return json.dumps({'content':base64.b64encode(content).decode(),'physicalBytes':80*memory.GIB})
+            memory.settings(Mock(side_effect=[read(b''),'saved']),directory,39*memory.GIB,'first',55)
+            result=memory.settings(Mock(return_value=read(raw)),directory,39*memory.GIB,'second')
+            self.assertTrue(result['restartRequired'])
+            self.assertTrue(result['restartedWithDifferentLimit'])
+            result=memory.settings(Mock(return_value=read(raw)),directory,int(54.1*memory.GIB),'third')
+            self.assertFalse(result['restartRequired'])
+            self.assertFalse(result['restartedWithDifferentLimit'])
     def test_sizes_and_write_script_only_uses_fixed_path_and_compares_previous_bytes(self):
         self.assertEqual(memory.memory_gib('24576MB'),24)
         self.assertIsNone(memory.memory_gib('invalid'))

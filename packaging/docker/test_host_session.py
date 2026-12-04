@@ -77,6 +77,37 @@ class HostSessionTests(unittest.TestCase):
         self.session.containers=Mock(return_value=[])
         with patch.object(host,'running_distros',return_value=['Ubuntu','Other']):
             self.assertEqual(self.session.preflight(),self.state)
+
+    def test_memory_restart_rejects_other_distributions_and_unverified_players(self):
+        request={'action':'memory.restart','confirmation':'RESTART WSL'}
+        with patch.object(host,'running_distros',return_value=['Ubuntu','Other']):
+            with self.assertRaisesRegex(ValueError,'Another WSL'):
+                self.session.request(request)
+        with patch.object(host,'running_distros',return_value=['Ubuntu']):
+            for players in (None,1,False):
+                self.session.preflight=Mock(return_value={**self.state,'services':[{'component':'game-1','state':'running','players':players}]})
+                with self.assertRaisesRegex(ValueError,'maps are empty'):
+                    self.session.request(request)
+        self.assertFalse(self.session.busy)
+
+    def test_memory_restart_runs_only_after_clean_stop_and_rechecks_other_distros(self):
+        stopped={'operation':{'id':'op','phase':'completed'},'projectId':'world','services':[]}
+        self.session.manager=Mock(side_effect=[self.state,{'operation':{'id':'op'}},stopped])
+        self.session.containers=Mock(side_effect=[[],[]])
+        self.session.restart_wsl=Mock()
+        with patch.object(host,'running_distros',return_value=['Ubuntu']),patch.object(host.time,'sleep'):
+            self.session.shutdown(self.state,restart=True)
+        self.session.restart_wsl.assert_called_once_with()
+        self.assertEqual([call.args[0] for call in self.session.manager.call_args_list],['status','services.stop','status'])
+        self.assertEqual(self.session.phase,'restarting-wsl')
+
+        self.session.manager=Mock(side_effect=[self.state,{'operation':{'id':'op'}},stopped])
+        self.session.containers=Mock(side_effect=[[],[]])
+        self.session.restart_wsl.reset_mock()
+        with patch.object(host,'running_distros',side_effect=[['Ubuntu'],['Ubuntu','Other']]),patch.object(host.time,'sleep'):
+            self.session.shutdown(self.state,restart=True)
+        self.session.restart_wsl.assert_not_called()
+        self.assertEqual(self.session.phase,'failed')
     def test_network_restart_rejects_other_distribution_before_stopping_games(self):
         (self.session.directory/'lan-settings.json').write_text('{}')
         self.session.manager=Mock()

@@ -322,7 +322,7 @@ Register-DuneRoute -Method GET -Path '/api/docker/host' -Handler {
 Register-DuneRoute -Method POST -Path '/api/docker/host' -Handler {
     param($req,$res,$routeParams,$body)
     try {
-        if($body -isnot [hashtable] -or $body.action -cnotin @('shortcut','shutdown','memory.set','network.settings.set','loopback.set')){throw 'Choose a supported host action.'}
+        if($body -isnot [hashtable] -or $body.action -cnotin @('shortcut','shutdown','memory.set','memory.restart','network.settings.set','loopback.set')){throw 'Choose a supported host action.'}
         if($body.action -ceq 'memory.set' -and (-not $body.ContainsKey('memoryGiB') -or ($null -ne $body.memoryGiB -and $body.memoryGiB -isnot [int] -and $body.memoryGiB -isnot [long]))){throw 'Choose a whole RAM limit in GiB or the WSL default.'}
         # Use a distinct action so an older host process cannot save a bridged
         # configuration without the external-switch check.
