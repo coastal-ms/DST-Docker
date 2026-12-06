@@ -300,13 +300,14 @@ def start_backup(state,engine,backup_id=None,scheduled_resume=None):
 def start_backup_cleanup(state,engine,ids):
     if state.get('backupCleanup'):raise ValueError('Finish the previous backup cleanup before deleting more files.')
     if not isinstance(ids,list) or not 1<=len(ids)<=100 or any(not isinstance(value,str) for value in ids) or len(set(ids))!=len(ids):raise ValueError('Select one to100 distinct backup records.')
-    protected={value.get('backupId') for value in (state.get('restore',{}),state.get('updateRun',{}),state.get('worldRestart',{}),state.get('worldResearchRecovery',{}))} | backup_mirror_control.protected_ids(state)
-    protected.add(state.get('worldRestart',{}).get('freshBackupId'))
+    blocked=backup_schedule.deletion_blocks(state)
     files=[]
     for identifier in ids:
         entry=state.get('backups',{}).get(identifier)
-        if not entry or entry['phase']!='completed' or identifier in protected or entry.get('verification',{}).get('phase') in {'preparing','running'} or entry.get('export',{}).get('phase') in {'preparing','running'}:
-            raise ValueError('A selected backup is active, protected for recovery, or not ready for deletion.')
+        if not entry:
+            raise ValueError('A selected backup is no longer in the backup list.')
+        if identifier in blocked:
+            raise ValueError(f"{entry['name']}: {blocked[identifier]}")
         files.append({'name':entry['name'],'sha256':entry['sha256']})
     # Persist before create; an ambiguous create/start never authorizes a
     # second job or an unrelated deletion. The pending record blocks restores.

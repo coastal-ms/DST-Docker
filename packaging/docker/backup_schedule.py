@@ -3,6 +3,8 @@ from datetime import datetime,timedelta,timezone
 import re
 import uuid
 
+from backup_mirror_control import protected_ids
+
 PRESETS={'Off':'Disabled','Hourly':'Every hour (on the hour)','Every6Hours':'Every6 hours',
          'DailyUtc04':'Daily at04:00','TwiceDailyUtc':'Twice daily (04:00 and16:00)',
          'WeeklyMonUtc04':'Weekly, Monday04:00'}
@@ -47,21 +49,39 @@ def due(state,now):
     return at
 
 
+def deletion_blocks(state):
+    blocked = {identifier: 'Backup needs to finish mirroring.' for identifier in protected_ids(state)}
+    restore = state.get('restore', {})
+    if restore.get('backupId') and restore.get('phase') != 'completed':
+        blocked[restore['backupId']] = 'Backup is protected by restore recovery.'
+    migration = state.get('bundleMigration', {})
+    if migration.get('backupId') and migration.get('phase') != 'completed':
+        blocked[migration['backupId']] = 'Backup is protected by migration recovery.'
+    for key, field in (('updateRun', 'backupId'), ('worldRestart', 'backupId'),
+                       ('worldRestart', 'freshBackupId'), ('worldResearchRecovery', 'backupId'),
+                       ('pendingBundleSettings', 'backupId')):
+        identifier = state.get(key, {}).get(field)
+        if identifier:
+            blocked[identifier] = 'Backup is protected for recovery.'
+    for identifier, entry in state.get('backups', {}).items():
+        if entry.get('phase') != 'completed':
+            blocked[identifier] = 'Backup is not ready for deletion.'
+        elif entry.get('verification', {}).get('phase') in {'preparing', 'running'}:
+            blocked[identifier] = 'Backup is being verified.'
+        elif entry.get('export', {}).get('phase') in {'preparing', 'running'}:
+            blocked[identifier] = 'Backup is being prepared for download.'
+        elif not re.fullmatch(r'[a-f0-9]{64}', entry.get('sha256') or ''):
+            blocked[identifier] = 'Backup is missing its recorded checksum.'
+    return blocked
+
+
 def retained_ids(state,keep):
+    if not keep:
+        return []
     rows=sorted(((key,value) for key,value in state.get('backups',{}).items() if value.get('phase')=='completed'),
                 key=lambda row:row[1]['createdAt'],reverse=True)
-    protected={value.get('backupId') for value in (state.get('restore',{}),state.get('updateRun',{}))}
-    protected.update(state.get(key,{}).get('backupId') for key in ('worldRestart','worldResearchRecovery'))
-    protected.add(state.get('worldRestart',{}).get('freshBackupId'))
-    if rows:protected.add(rows[0][0])
-    mirror=state.get('backupMirror',{});run=mirror.get('run',{})
-    if run.get('phase') in {'preparing','running','failed'}:protected.update(run.get('backupIds',[]))
-    if mirror.get('enabled'):
-        protected.update(key for key,value in rows if mirror.get('mirrored',{}).get(value['name'],{}).get('sha256')!=value.get('sha256'))
-    return [key for key,value in rows[max(1,keep):] if key not in protected
-            and value.get('verification',{}).get('phase') not in {'preparing','running'}
-            and value.get('export',{}).get('phase') not in {'preparing','running'}
-            and re.fullmatch(r'[a-f0-9]{64}',value.get('sha256',''))] if keep else []
+    blocked=deletion_blocks(state)
+    return [key for key,_ in rows[max(1,keep):] if key not in blocked]
 
 
 def snapshot(state,now,worker_alive):
@@ -79,12 +99,14 @@ def snapshot(state,now,worker_alive):
 
 def history(state,recent=10):
     if type(recent) is not int or not 1<=recent<=5000:raise ValueError('Choose between one and5000 recent backups.')
-    rows=sorted((value for value in state.get('backups',{}).values() if value.get('phase')=='completed'),key=lambda value:value['createdAt'],reverse=True)
+    rows=sorted(((key,value) for key,value in state.get('backups',{}).items() if value.get('phase')=='completed'),key=lambda row:row[1]['createdAt'],reverse=True)
+    blocked=deletion_blocks(state)
     return {'recent':[{'path':'/backups/'+value['name'],'originalFilename':value.get('originalFilename',''),'sizeBytes':value['bytes'],'mtimeEpoch':value['createdAt'],
                        'mtimeIso':datetime.fromtimestamp(value['createdAt'],timezone.utc).isoformat(),
                        'verificationPhase':value.get('verification',{}).get('phase','unverified'),
-                       'verificationError':value.get('verification',{}).get('error','')} for value in rows[:recent]],
-            'total':len(rows),'dumpDirPath':'/backups','dumpDirSize':str(sum(value['bytes'] for value in rows))+' bytes',
+                       'verificationError':value.get('verification',{}).get('error',''),
+                       'deleteBlockedReason':blocked.get(key)} for key,value in rows[:recent]],
+            'total':len(rows),'dumpDirPath':'/backups','dumpDirSize':str(sum(value['bytes'] for _,value in rows))+' bytes',
             'logPath':'Docker backup operation history',
             'logTail':'\n'.join(value.get('error') or (value['name']+': '+value['phase'])
                                for value in sorted(state.get('backups',{}).values(),key=lambda value:value['createdAt'],reverse=True)[:50])}

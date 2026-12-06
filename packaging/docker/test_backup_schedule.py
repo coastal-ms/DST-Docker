@@ -47,6 +47,24 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(policy.retained_ids(state,0),[])
 
 
+    def test_migrated_source_enters_normal_retention_only_after_completion(self):
+        source={'name':'imported.backup','phase':'completed','createdAt':1,'sha256':'a'*64,'bytes':1}
+        latest={**source,'name':'latest.backup','createdAt':2}
+        state={'backups':{'source':source,'latest':latest},
+               'restore':{'backupId':'source','phase':'completed'},
+               'bundleMigration':{'backupId':'source','phase':'settings'}}
+        self.assertEqual(policy.retained_ids(state,1),[])
+        self.assertEqual(policy.history(state)['recent'][1]['deleteBlockedReason'],
+                         'Backup is protected by migration recovery.')
+        state['bundleMigration']['phase']='completed'
+        self.assertEqual(policy.retained_ids(state,1),['source'])
+        self.assertIsNone(policy.history(state)['recent'][1]['deleteBlockedReason'])
+        state['restore']['phase']='recovery-required'
+        self.assertEqual(policy.retained_ids(state,1),[])
+        self.assertEqual(policy.history(state)['recent'][1]['deleteBlockedReason'],
+                         'Backup is protected by restore recovery.')
+
+
 class StorageTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)

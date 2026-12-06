@@ -1342,9 +1342,11 @@ function BackupScheduleCard({ vmRunning, showToast }: BackupScheduleCardProps) {
     return filtered
   }, [history, search, sortBy])
 
-  // Drop selections that no longer exist after a refresh/delete.
+  const selectableBackups = visibleBackups.filter(f => !f.deleteBlockedReason)
+
+  // Drop selections that are no longer eligible after a refresh.
   useEffect(() => {
-    const present = new Set((history?.recent ?? []).map(f => f.path))
+    const present = new Set((history?.recent ?? []).filter(f => !f.deleteBlockedReason).map(f => f.path))
     setSelected(prev => {
       const next = new Set([...prev].filter(p => present.has(p)))
       return next.size === prev.size ? prev : next
@@ -1361,14 +1363,14 @@ function BackupScheduleCard({ vmRunning, showToast }: BackupScheduleCardProps) {
 
   function toggleSelectAllVisible() {
     setSelected(prev => {
-      const allVisibleSelected = visibleBackups.length > 0 && visibleBackups.every(f => prev.has(f.path))
+      const allVisibleSelected = selectableBackups.length > 0 && selectableBackups.every(f => prev.has(f.path))
       if (allVisibleSelected) {
         const next = new Set(prev)
-        for (const f of visibleBackups) next.delete(f.path)
+        for (const f of selectableBackups) next.delete(f.path)
         return next
       }
       const next = new Set(prev)
-      for (const f of visibleBackups) next.add(f.path)
+      for (const f of selectableBackups) next.add(f.path)
       return next
     })
   }
@@ -1410,7 +1412,7 @@ function BackupScheduleCard({ vmRunning, showToast }: BackupScheduleCardProps) {
   }
 
   function handleDeleteSelected() {
-    const paths = [...selected]
+    const paths = (history?.recent ?? []).filter(f => selected.has(f.path) && !f.deleteBlockedReason).map(f => f.path)
     if (paths.length === 0) return
     const ok = confirmAction(
       `Permanently delete ${paths.length} selected backup${paths.length === 1 ? '' : 's'} from the server?\n\n` +
@@ -1739,9 +1741,10 @@ function BackupScheduleCard({ vmRunning, showToast }: BackupScheduleCardProps) {
                   <th className="w-8 py-1 px-2 text-left">
                     <input
                       type="checkbox"
-                      checked={visibleBackups.length > 0 && visibleBackups.every(f => selected.has(f.path))}
+                      checked={selectableBackups.length > 0 && selectableBackups.every(f => selected.has(f.path))}
+                      disabled={selectableBackups.length === 0}
                       onChange={toggleSelectAllVisible}
-                      title="Select all shown"
+                      title="Select all deletable backups shown"
                     />
                   </th>
                   <th className="py-1 px-2 text-left font-semibold">Date</th>
@@ -1756,13 +1759,18 @@ function BackupScheduleCard({ vmRunning, showToast }: BackupScheduleCardProps) {
                     <td className="py-1 px-2">
                       <input
                         type="checkbox"
-                        checked={selected.has(f.path)}
+                        checked={!f.deleteBlockedReason && selected.has(f.path)}
+                        disabled={!!f.deleteBlockedReason}
+                        title={f.deleteBlockedReason ?? undefined}
                         onChange={() => toggleSelect(f.path)}
                       />
                     </td>
                     <td className="py-1 px-2 text-text whitespace-nowrap">{f.mtimeIso}</td>
                     <td className="py-1 px-2 text-text-muted text-right whitespace-nowrap">{(f.sizeBytes / (1024 * 1024)).toFixed(1)} MB</td>
-                    <td className="py-1 px-2 text-text-dim truncate max-w-[16rem]" title={backupRelName(f.path)}>{backupRelName(f.path)}</td>
+                    <td className="py-1 px-2 text-text-dim max-w-[16rem]" title={backupRelName(f.path)}>
+                      <div className="truncate">{backupRelName(f.path)}</div>
+                      {f.deleteBlockedReason && <div className="mt-1 text-text-muted">{f.deleteBlockedReason}</div>}
+                    </td>
                     <td className="py-1 px-2">
                       <div className="flex items-center gap-2 justify-end">
                         {docker && <button type="button" className="text-info disabled:opacity-40 whitespace-nowrap" disabled={!!transferring || deleting || ['preparing', 'running'].includes(f.verificationPhase || '')}
@@ -1781,9 +1789,9 @@ function BackupScheduleCard({ vmRunning, showToast }: BackupScheduleCardProps) {
                         <button
                           type="button"
                           onClick={() => handleDeleteOne(f.path)}
-                          disabled={!!transferring || deleting}
+                          disabled={!!transferring || deleting || !!f.deleteBlockedReason}
                           className="text-danger hover:text-danger-bright disabled:opacity-40 shrink-0"
-                          title={deletingPaths.has(f.path) ? 'Deleting…' : 'Delete from server'}
+                          title={f.deleteBlockedReason || (deletingPaths.has(f.path) ? 'Deleting…' : 'Delete from server')}
                         >
                           <Icon name={deletingPaths.has(f.path) ? 'Loader2' : 'Trash2'} size={12} className={deletingPaths.has(f.path) ? 'animate-spin' : ''} />
                         </button>

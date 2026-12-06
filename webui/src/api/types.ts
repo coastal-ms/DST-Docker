@@ -785,6 +785,7 @@ export type BackupFile = {
   mtimeIso: string
   verificationPhase?: string
   verificationError?: string
+  deleteBlockedReason?: string | null
 }
 
 export type BackupHistory = {
