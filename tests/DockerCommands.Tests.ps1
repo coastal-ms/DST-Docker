@@ -24,12 +24,12 @@ Describe 'Docker command catalogue and saved layout' {
     AfterEach {$env:DST_HOSTING_BACKEND=$script:savedBackend}
     It 'provides one canonical action with native labels and three flat default sections' {
         $commands=@(Get-DuneCommandCatalogue)
-        $commands.Count | Should -Be 8
+        $commands.Count | Should -Be 10
         @($commands | Where-Object {$_.Name -in @('startup','shutdown','reboot','start-vm','ssh')}).Count | Should -Be 0
         @($commands | Where-Object {$_.Mode -ne 'Docker' -or $_.Requires -ne 'none'}).Count | Should -Be 0
         $layout=Get-DuneCommandLayout
         ($layout.sectionNames -join '|') | Should -Be 'Battlegroup|Server updates|Tools'
-        ($layout.sections[0] -join '|') | Should -Be 'start|stop|restart|apply-inis'
+        ($layout.sections[0] -join '|') | Should -Be 'start|stop|restart|apply-inis|edit|edit-advanced'
         ($layout.sections[1] -join '|') | Should -Be 'update|update-with-tanks'
         ($layout.sections[2] -join '|') | Should -Be 'logs-export|operator-logs-export'
         ($layout.sections[0][0] -is [string]) | Should -BeTrue
@@ -44,7 +44,9 @@ Describe 'Docker command catalogue and saved layout' {
         $layout.sections[1] | Should -Contain 'stop'
         $layout.sections[2] | Should -Contain 'restart'
         $all=@($layout.sections | ForEach-Object {$_})
-        $all.Count | Should -Be 8
+        $all.Count | Should -Be 10
+        $layout.sections[0] | Should -Contain 'edit'
+        $layout.sections[0] | Should -Contain 'edit-advanced'
         $all | Should -Not -Contain 'ssh'
         $all | Should -Not -Contain 'start-vm'
         $layout.sections[1] | Should -Contain 'update'
@@ -93,14 +95,14 @@ Describe 'Docker command account boundary' {
     }
     AfterEach { $env:DST_HOSTING_BACKEND=$script:savedBackend }
     It 'denies localhost Admin <name> before inspecting or changing server state' -ForEach @(
-        @{name='stop'},@{name='logs-export'},@{name='operator-logs-export'}
+        @{name='stop'},@{name='logs-export'},@{name='operator-logs-export'},@{name='edit'},@{name='edit-advanced'}
     ) {
         & $script:runCommandHandler $null $null @{name=$name;portalAccountRole='admin'} @{}
         $script:commandStatus | Should -Be 403
         Should -Invoke Get-DuneCurrentState -Times 0 -Exactly
     }
     It 'retains allowed <role> <name> commands through normal availability checks' -ForEach @(
-        @{role='owner';name='stop'},@{role='owner';name='logs-export'},@{role='owner';name='operator-logs-export'},
+        @{role='owner';name='stop'},@{role='owner';name='logs-export'},@{role='owner';name='operator-logs-export'},@{role='owner';name='edit'},@{role='owner';name='edit-advanced'},
         @{role='admin';name='start'},@{role='admin';name='restart'},@{role='admin';name='apply-inis'},@{role='admin';name='update'}
     ) {
         Mock Get-DuneCurrentState { @{} }

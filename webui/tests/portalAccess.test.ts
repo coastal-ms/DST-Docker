@@ -82,7 +82,7 @@ describe('Browser Portal role access', () => {
     expect(canAccessCommand('restart', false, 'admin')).toBe(true)
   })
   it('allows authenticated Docker Owners to stop the battlegroup and export logs by IP', () => {
-    for (const command of ['stop', 'logs-export', 'operator-logs-export']) {
+    for (const command of ['stop', 'logs-export', 'operator-logs-export', 'edit', 'edit-advanced']) {
       expect(canAccessCommand(command, false, 'owner', true)).toBe(true)
       expect(canAccessCommand(command, false, 'admin', true)).toBe(false)
       expect(canAccessCommand(command, true, 'admin', true)).toBe(false)

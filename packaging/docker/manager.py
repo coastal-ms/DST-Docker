@@ -38,6 +38,7 @@ import memory_swap
 import memory_swap_control
 import tailscale_access
 import director_web
+import director_settings
 import regis_compatibility
 import backup_schedule
 import backup_mirror_control
@@ -907,6 +908,7 @@ def start_services(state,engine,publish_gateway=True):
         available=int(counters['MemAvailable'])*1024
         if available<needed+2*1024**3:
             raise ValueError(f'Starting these maps needs {needed/1024**3:.1f} GiB plus 2 GiB host headroom; {available/1024**3:.1f} GiB is available.')
+    director_settings.deploy_before_start(state,engine)
     # A host reboot stops the infrastructure too. Start the existing migrated
     # database only after admission checks, and wait before launching any maps.
     # This never recreates storage, initializes roles, or reruns migrations.
@@ -1924,6 +1926,7 @@ def dispatch(request, engine=None, *, resume_running_only=False):
         if action == 'chat.queue.delete':return chat_queue(state,engine,'delete')
         if action == 'files.endpoint': return file_browser.endpoint(state, engine)
         if action == 'director.endpoint': return director_web.endpoint(state, engine)
+        if action == 'director.settings.read': return director_settings.read(state, engine)
         if action == 'regis.status': return regis_compatibility.status(state,engine)
         if action == 'regis.support': return regis_compatibility.support(state,engine)
         if action == 'memory-swap.status': return memory_swap_control.snapshot(state,engine)
@@ -1981,6 +1984,7 @@ def dispatch(request, engine=None, *, resume_running_only=False):
             prepare_file_browser(state, engine)
             return file_browser.endpoint(state, engine)
         if action == 'files.write-access': return file_browser.endpoint(state, engine)
+        if action == 'director.settings.save': return director_settings.stage(state, engine, save, request)
         if action == 'director.write-access':
             if state.get('desiredState')!='running':raise ValueError('Start the battlegroup before using Director controls.')
             return director_web.endpoint(state,engine)

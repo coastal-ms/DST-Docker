@@ -21,6 +21,7 @@ import {
   rectSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { DockerDirectorSettings, type DirectorSettings } from './commands/DockerDirectorSettings'
 import { DockerHostControls } from './commands/DockerHostControls'
 import { DockerUpdateProgress } from './commands/DockerUpdateProgress'
 import { PageHeader } from '../components/PageHeader'
@@ -47,6 +48,7 @@ type LaunchResult = {
   pid: number | null
   started: string
   operationId?: string
+  directorSettings?: DirectorSettings
 }
 
 type SectionIndex = 0 | 1 | 2
@@ -381,6 +383,7 @@ export function Commands() {
   const { forceRefresh } = useStatus()
   const cmdsState = useApi<CommandsResponse>('/api/commands', { intervalMs: 30_000 })
 
+  const [directorEditor, setDirectorEditor] = useState<{ settings: DirectorSettings; advanced: boolean } | null>(null)
   const [running, setRunning] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null)
   const serverOperation = cmdsState.data?.state.operation
@@ -431,6 +434,10 @@ export function Commands() {
       const r = await withOnlinePlayerGuard(force =>
         api<LaunchResult>(`/api/commands/run/${encodeURIComponent(c.name)}${force ? '?force=true' : ''}`, { method: 'POST' }),
       )
+      if (docker && r.directorSettings) {
+        setDirectorEditor({ settings: r.directorSettings, advanced: c.name === 'edit-advanced' })
+        return
+      }
       if (r.mode === 'Docker' && r.operationId) {
         void cmdsState.refresh()
         const result = await completeDockerCommand(r.operationId)
@@ -693,6 +700,8 @@ export function Commands() {
       />
 
       {docker && !updatesOnly && <DockerHostControls />}
+      {directorEditor && <DockerDirectorSettings initial={directorEditor.settings} advanced={directorEditor.advanced}
+        onClose={() => setDirectorEditor(null)} />}
 
       {toast && (
         <div className={`card p-3 mb-4 text-sm flex items-center gap-2 ${

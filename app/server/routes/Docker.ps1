@@ -13,6 +13,26 @@ Register-DuneRoute -Method GET -Path '/api/docker/update-progress' -Handler {
     Write-DuneJson -Response $res -Body $reply.data
 }
 
+$script:DuneDockerDirectorSettingsHandler = {
+    param($req,$res,$routeParams,$body)
+    if($env:DST_HOSTING_BACKEND -ne 'docker'){Write-DuneError -Response $res -Status 404 -Message 'Docker hosting is not enabled.';return}
+    if($routeParams.portalAccountRole -cne 'owner'){Write-DuneError -Response $res -Status 403 -Message 'Owner access required.';return}
+    $request=@{action='director.settings.read'}
+    if($req.HttpMethod -eq 'PUT'){
+        if($body -isnot [hashtable] -or $body.changes -isnot [hashtable] -or $body.revision -isnot [string]){
+            Write-DuneError -Response $res -Status 400 -Message 'Review the Director settings before saving.'
+            return
+        }
+        $request=@{action='director.settings.save';changes=$body.changes;revision=$body.revision}
+    }
+    $reply=Invoke-DuneDockerManager -Request $request
+    if(-not $reply.ok){Write-DuneError -Response $res -Status 409 -Message $reply.error;return}
+    Write-DuneJson -Response $res -Body $reply.data
+}
+
+Register-DuneRoute -Method GET -Path '/api/docker/director-settings' -Handler $script:DuneDockerDirectorSettingsHandler
+Register-DuneRoute -Method PUT -Path '/api/docker/director-settings' -Handler $script:DuneDockerDirectorSettingsHandler
+
 Register-DuneRoute -Method GET -Path '/api/docker/map-settings' -Handler {
     param($req,$res,$routeParams,$body)
     if($env:DST_HOSTING_BACKEND -ne 'docker'){Write-DuneError -Response $res -Status 404 -Message 'Docker hosting is not enabled.';return}
