@@ -243,7 +243,7 @@ class TransactionTests(unittest.TestCase):
     def test_tank_plan_preflight_accepts_only_a_packaged_recipe_and_official_game_tag(self):
         recipes=Path(__file__).resolve().parents[2]/'app/resources/regis-tanks'
         with patch.object(world_update.regis_artifacts,'RECIPES',recipes):
-            world_update.NativeUpdate.validate_tank_plan(self.controller,{'images':{'game':{'image':'registry.funcom.com/funcom/self-hosting/seabass-server:2173753-0-shipping'}}})
+            world_update.NativeUpdate.validate_tank_plan(self.controller,{'images':{'game':{'image':'registry.funcom.com/funcom/self-hosting/seabass-server:2201293-0-shipping'}}})
             for image in ('registry.funcom.com/funcom/self-hosting/seabass-server:9999999-0-shipping','custom/game:2173753'):
                 with self.assertRaisesRegex(ValueError,'no accepted Tank recipe'):
                     world_update.NativeUpdate.validate_tank_plan(self.controller,{'images':{'game':{'image':image}}})

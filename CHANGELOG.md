@@ -1,5 +1,10 @@
 # DST Docker changelog
 
+## [1.1.8]
+
+- Support optional Regis Tanks on the Dune 1.6.0.2 dedicated server (Funcom build 2201293).
+- Offer the vertical landclaim control for Polar Sink and preserve saved overrides for other maps.
+
 ## [1.1.7]
 
 - Apply the saved WSL RAM limit from Commands with a full WSL restart and verify the effective ceiling after startup.
