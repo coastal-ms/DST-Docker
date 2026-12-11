@@ -2,8 +2,9 @@
 
 ## [1.1.8]
 
-- Support optional Regis Tanks on the Dune 1.6.0.2 dedicated server (Funcom build 2201293).
-- Offer the vertical landclaim control for Polar Sink and preserve saved overrides for other maps.
+- Update DST Docker for the Funcom Dune 1.6.0.2 dedicated server patch.
+- Update optional Regis Tank support for Funcom server build 2201293.
+- Update website and WebUI dependencies to address security advisories.
 
 ## [1.1.7]
 
