@@ -1,5 +1,10 @@
 # DST Docker changelog
 
+## [1.1.9]
+
+- Add Edit and Edit Director to Docker Commands for character transfer settings.
+- Save Director transfer settings across battlegroup restarts.
+
 ## [1.1.8]
 
 - Update DST Docker for the Funcom Dune 1.6.0.2 dedicated server patch.
