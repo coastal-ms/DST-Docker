@@ -49,7 +49,7 @@ function Test-DuneDockerRouteQualified {
     if($Path -ceq '/api/map/remote-link' -and $Method -ceq 'GET'){return $true}
     if($Path -ceq '/api/docker/update-progress' -and $Method -ceq 'GET'){return $true}
     if($Path -ceq '/api/docker/host' -and $Method -cin @('GET','POST')){return $true}
-    if($Path -eq '/api/docker/map-settings' -and $Method -in @('GET','PUT')){return $true}
+    if($Path -in @('/api/docker/map-settings','/api/docker/director-settings') -and $Method -in @('GET','PUT')){return $true}
     if($Path -eq '/api/docker/map-settings/restart' -and $Method -eq 'POST'){return $true}
     if($Path -eq '/api/docker/maps' -and $Method -in @('GET','PUT','POST')){return $true}
     if($Method -ceq 'POST' -and $Path -ceq '/api/diagnostics/bundle'){return $true}

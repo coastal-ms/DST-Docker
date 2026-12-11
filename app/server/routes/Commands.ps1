@@ -125,7 +125,7 @@ Register-DuneRoute -Method POST -Path '/api/commands/run/{name}' -Handler {
     $portalRole = [string]$routeParams.portalAccountRole
     $authorizedUpdate = ($portalRole -in @('owner','admin') -and $name -in @('update','update-with-tanks'))
     $dockerOwnerCommand=($env:DST_HOSTING_BACKEND -eq 'docker' -and $portalRole -eq 'owner' -and
-        $name -in @('start','stop','restart','apply-inis','update','logs-export','operator-logs-export'))
+        $name -in @('start','stop','restart','apply-inis','update','logs-export','operator-logs-export','edit','edit-advanced'))
     if ($isRemote -and ($name -notin $remoteAllowedCommands) -and -not $authorizedUpdate -and -not $dockerOwnerCommand) {
         Write-DuneError -Response $res -Status 403 -Message "Command '$name' is not available remotely."
         return
@@ -158,6 +158,12 @@ Register-DuneRoute -Method POST -Path '/api/commands/run/{name}' -Handler {
 
     try {
         if ($env:DST_HOSTING_BACKEND -eq 'docker') {
+            if($name -in @('edit','edit-advanced')){
+                $reply=Invoke-DuneDockerManager -Request @{action='director.settings.read'}
+                if(-not $reply.ok){Write-DuneError -Response $res -Status 409 -Message $reply.error;return}
+                Write-DuneJson -Response $res -Body @{ok=$true;name=$name;mode='Docker';directorSettings=$reply.data}
+                return
+            }
             if($name -in @('update','update-with-tanks')){
                 $allowOnline=$false
                 try{$allowOnline=($req.QueryString['force'] -in @('1','true','yes'))}catch{}
