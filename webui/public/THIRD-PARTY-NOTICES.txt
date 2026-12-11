@@ -912,9 +912,9 @@ Source package: https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz
 
 
 ========================================================================
-dompurify 3.4.17
+dompurify 3.5.0
 License: (MPL-2.0 OR Apache-2.0)
-Source package: https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz
+Source package: https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz
 
 --- LICENSE ---
 
@@ -1122,9 +1122,9 @@ Source package: https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz
 
 
 ========================================================================
-minimatch 11.0.9
+minimatch 11.0.10
 License: BlueOak-1.0.0
-Source package: https://registry.npmjs.org/minimatch/-/minimatch-11.0.9.tgz
+Source package: https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz
 
 --- LICENSE.md ---
 # Blue Oak Model License
