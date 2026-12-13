@@ -26,7 +26,8 @@ Describe 'Explicit missing-component item writes' {
         $r=Invoke-DunePlayerSetItemWater -Ip '192.0.2.1' -ItemId 5 -Amount 10000
         $r.ok | Should -BeTrue
         $script:captured | Should -Match '"decajon"'
-        $script:captured | Should -Match "FillableType' = 'None'"
+        $script:captured | Should -Match '"highcapacityliterjon_06"'
+        $script:captured | Should -Match "COALESCE\(i.stats->'FFillableItemStats'->1->>'FillableType', ''\) IN \('', 'None'\)"
         $script:captured | Should -Match 'WHERE i.id = 5::bigint'
         Should -Invoke Invoke-DuneSqlQuery -Times 1 -Exactly -ParameterFilter { $Bulk -and -not $ReadOnly }
     }

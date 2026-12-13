@@ -139,7 +139,7 @@ Register-DuneRoute -Method GET -Path '/api/gameplay/players/vehicles' -Handler {
     }
 }
 
-# GET /api/gameplay/players/dungeons?player_id=<id>
+# GET /api/gameplay/players/dungeons?player_id=<controller id>&latest_real=1
 Register-DuneRoute -Method GET -Path '/api/gameplay/players/dungeons' -Handler {
     param($req, $res, $routeParams, $body)
     try {
@@ -148,7 +148,7 @@ Register-DuneRoute -Method GET -Path '/api/gameplay/players/dungeons' -Handler {
         [void][Int64]::TryParse((Get-DuneQ $req 'player_id'), [ref]$playerId)
         if ($playerId -le 0) { Write-DuneError -Response $res -Status 400 -Message 'player_id is required.'; return }
         Invoke-DunePlayerReadRoute -Response $res -Request $req `
-            -LiveBlock { param($ip) Get-DunePlayerDungeonsLive -Ip $ip -PlayerId $playerId } `
+            -LiveBlock { param($ip) Get-DunePlayerDungeonsLive -Ip $ip -PlayerId $playerId -LatestReal:((Get-DuneQ $req 'latest_real') -ceq '1') } `
             -DemoBlock { @{ ok = $true; dungeons = @(); total = 0 } } `
             -PayloadKey 'dungeons'
     } catch {

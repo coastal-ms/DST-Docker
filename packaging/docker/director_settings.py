@@ -84,6 +84,35 @@ def overlay(source, saved):
     return eol.join(lines) + eol
 
 
+def hagga_transfer_instancing(source):
+    """Register Hagga in the Director's dimension map used by incoming transfers."""
+    eol = '\r\n' if '\r\n' in source else '\n'
+    lines = source.splitlines(keepends=True)
+    sections = [(index, header[1].lower()) for index, line in enumerate(lines)
+                if (header := SECTION.fullmatch(line.rstrip('\r\n')))]
+    modes = next(((index, sections[i + 1][0] if i + 1 < len(sections) else len(lines))
+                  for i, (index, name) in enumerate(sections) if name == 'instancingmodes'), None)
+    if modes is None:
+        return source.rstrip('\r\n') + eol + '[ InstancingModes ]' + eol + 'Survival_1=Dimension' + eol
+    start, end = modes
+    if not lines[start].endswith('\n'):
+        lines[start] += eol
+    found = False
+    for index in range(start + 1, end):
+        line = lines[index]
+        match = SETTING.fullmatch(line.rstrip('\r\n'))
+        if not match or match[2].lower() != 'survival_1':
+            continue
+        found = True
+        value = match[3]
+        if value.strip() != 'Dimension':
+            value_end = match.start(3) + len(value.rstrip())
+            lines[index] = line[:match.start(3)] + 'Dimension' + line[value_end:]
+    if not found:
+        lines.insert(start + 1, 'Survival_1=Dimension' + eol)
+    return ''.join(lines)
+
+
 def read_config(state, engine):
     entry = state.get('services', {}).get('director')
     if not entry or entry['phase'] != 'prepared':
@@ -129,8 +158,9 @@ def stage(state, engine, persist, request):
 
 
 def deploy_before_start(state, engine):
-    saved = state.get('directorTransferOverrides')
-    if not saved:
+    saved = state.get('directorTransferOverrides', {})
+    has_hagga = any(row['map'] == 'Survival_1' for row in state.get('worldPlan', {}).get('maps', []))
+    if not saved and not has_hagga:
         return
     entry = state['services']['director']
     observed = engine.assert_owned(entry['id'], state['id'], 'director')
@@ -138,8 +168,10 @@ def deploy_before_start(state, engine):
         return
     source = read_config(state, engine)
     updated = overlay(source, saved)
+    if has_hagga:
+        updated = hagga_transfer_instancing(updated)
     if updated != source:
         engine.upload_component_files(entry['id'], state['id'], 'director', {CONFIG_PATH: {'data': updated}})
-        if configured(read_config(state, engine)) != configured(updated):
+        if read_config(state, engine) != updated:
             raise ValueError('Director settings could not be verified. Retry the battlegroup start.')
     state['directorIni'] = updated

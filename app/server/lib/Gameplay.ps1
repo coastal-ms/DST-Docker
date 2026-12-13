@@ -204,7 +204,8 @@ function Get-DuneCosmeticsCatalog {
     Initialize-DuneBuildingSets
     # Exact cosmetic tokens whose game IDs lack the historical naming suffixes.
     # Keep their group explicit; do not infer grantability from every armor/weapon name.
-    $catalogGroups = (Get-DuneCosmeticGrantMetadata).catalog_groups
+    $grantMetadata = Get-DuneCosmeticGrantMetadata
+    $catalogGroups = $grantMetadata.catalog_groups
     $out = @()
     foreach ($k in $script:DuneGameplayItemNames.Keys) {
         $name = [string]$script:DuneGameplayItemNames[$k]
@@ -248,13 +249,16 @@ function Get-DuneCosmeticsCatalog {
     $out = @($out | Where-Object { $_.group -notlike 'Building Sets - *' -or $_.template -eq 'Developer_Storage_Container_Patent' -or $script:DuneBuildingSetIds.Contains([string]$_.template) })
     $out += @(Get-DuneCharacterAppearanceCatalog)
     foreach ($entry in $out) {
+        $researchExcluded = $entry.template -in $grantMetadata.bulk_building_research_exclusions
         $entry.bulk_exclusion = if ($entry.template -eq 'Developer_Storage_Container_Patent') {
             'Developer storage is an individual-grant exception; excluded from All Building Sets.'
-        } elseif ($entry.template -in (Get-DuneCosmeticGrantMetadata).unsupported_tokens) {
+        } elseif ($researchExcluded) {
+            'Polar Research progression; excluded from All Building Sets.'
+        } elseif ($entry.template -in $grantMetadata.unsupported_tokens) {
             'This token has no working research action; excluded from bulk grants.'
         } else { '' }
         $entry.bulk_building_set = $entry.group -like 'Building Sets - *' -and
-            $entry.template -ne 'Developer_Storage_Container_Patent'
+            $entry.template -ne 'Developer_Storage_Container_Patent' -and -not $researchExcluded
     }
     $out = @($out | Sort-Object { $_.group }, { $_.name })
     return @{ ok = $true; templates = $out; total = $out.Count }

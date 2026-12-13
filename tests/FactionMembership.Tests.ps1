@@ -94,7 +94,7 @@ Describe 'Invoke-DuneEstablishFactionMembership' -Tag 'Establish' {
     }
     It 'clamps reputation to the cap' {
         $r = Invoke-DuneEstablishFactionMembership -Ip '1.2.3.4' -ControllerId 227 -AccountId 19 -FactionId 1 -Rep 999999
-        $r.rep | Should -Be 12474
+        $r.rep | Should -Be 12475
     }
 }
 
@@ -171,10 +171,10 @@ Describe 'Invoke-DunePlayerSetFactionTier / GiveFactionRep alignment guard' -Tag
         $r = Invoke-DunePlayerGiveFactionRep -Ip '1.2.3.4' -ActorId 227 -FactionId 2 -Delta 15000
         $r.ok           | Should -BeTrue
         $r.previous_rep | Should -Be 3000
-        $r.rep          | Should -Be 12474        # clamped to cap
-        $r.delta        | Should -Be 9474
+        $r.rep          | Should -Be 12475        # clamped to cap
+        $r.delta        | Should -Be 9475
         $script:establishArgs | Should -BeNullOrEmpty
-        $script:capturedTx    | Should -Match 'set_player_faction_reputation\(227::bigint, 2::smallint, 12474::integer\)'
+        $script:capturedTx    | Should -Match 'set_player_faction_reputation\(227::bigint, 2::smallint, 12475::integer\)'
         $script:capturedTx    | Should -Match "jsonb_build_object\('Name', 'Harkonnen'\)"
     }
     It 'Give Faction Rep: same-faction with negative Delta drops rep, clamped to 0' {
@@ -189,5 +189,49 @@ Describe 'Invoke-DunePlayerSetFactionTier / GiveFactionRep alignment guard' -Tag
     It 'rejects non-house factions' {
         Invoke-DunePlayerSetFactionTier -Ip '1.2.3.4' -ActorId 227 -FactionId 4 -Tier 5 | Select-Object -ExpandProperty ok | Should -BeFalse
         Invoke-DunePlayerGiveFactionRep -Ip '1.2.3.4' -ActorId 227 -FactionId 3 -Delta 500 | Select-Object -ExpandProperty ok | Should -BeFalse
+    }
+}
+
+Describe 'Docker rank 20 faction progression' {
+    BeforeEach {
+        Mock Invoke-DuneSqlQuery {
+            if (-not $ReadOnly) { return @{ok=$true} }
+            switch -Regex ($Sql) {
+                'AS cid' { return @{ok=$true; maps=@(@{aid=19; cid=227})} }
+                'AS aid' { return @{ok=$true; maps=@(@{aid=19})} }
+                'AS fid' { return @{ok=$true; maps=@(@{fid=1})} }
+                'AS rep' { return @{ok=$true; maps=@(@{rep=11975})} }
+                default { throw "Unexpected faction read: $Sql" }
+            }
+        }
+    }
+
+    It 'reports 12474 as rank 19 and the corrected cap as rank 20' {
+        Convert-DuneRepToTier 12474 | Should -Be 19
+        Convert-DuneRepToTier 12475 | Should -Be 20
+    }
+
+    It 'grants the remaining 500 points through the Docker backend without changing quest state' {
+        $result = Invoke-DunePlayerGiveFactionRep -Ip fixture -ActorId 227 -FactionId 1 -Delta 5000
+        $result.ok | Should -BeTrue -Because $result.error
+        $result.delta | Should -Be 500
+        $result.tier | Should -Be 20
+        Should -Invoke Invoke-DuneSqlQuery -Times 1 -Exactly -ParameterFilter {
+            $Ip -eq 'fixture' -and -not $ReadOnly -and
+            $Sql -match 'set_player_faction_reputation\(227::bigint, 1::smallint, 12475::integer\)' -and
+            $Sql -match "'ReputationAmount', to_jsonb\(12475::int\)" -and $Sql -notmatch 'journey_story'
+        }
+    }
+
+    It 'applies the dropdown selection to the controller through the Docker backend' {
+        $result = Invoke-DunePlayerProgressionUnlock -Ip fixture -ActorId 42 -Faction atreides -Preset rank20
+        $result.ok | Should -BeTrue -Because $result.error
+        $result.rep | Should -Be 12475
+        $result.tier | Should -Be 20
+        Should -Invoke Invoke-DuneSqlQuery -Times 1 -Exactly -ParameterFilter {
+            $Ip -eq 'fixture' -and -not $ReadOnly -and
+            $Sql -match 'set_player_faction_reputation\(227::bigint, 1::smallint, 12475::integer\)' -and
+            $Sql -notmatch 'journey_story'
+        }
     }
 }

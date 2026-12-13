@@ -1,5 +1,14 @@
 # DST Docker changelog
 
+## [1.1.10]
+
+- Restore incoming character transfers by configuring Hagga Basin's Director instancing mode.
+- Fix faction rank grants, faction resets, and story contract completion presets.
+- Fix Testing Station unlocks and challenge tier updates.
+- Count online players on their current map and make the item Augments picker collapsible.
+- Keep Polar Research patents out of All Building Sets so their normal progression applies.
+- Restore water-volume and durability editing for empty Literjons, including all Hajra tiers and the Decaliterjon.
+
 ## [1.1.9]
 
 - Add Edit and Edit Director to Docker Commands for character transfer settings.

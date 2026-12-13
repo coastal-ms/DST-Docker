@@ -17,18 +17,37 @@ function Get-DuneDockerGamePhase {
 
 function Get-DuneDockerPlayerCounts {
     param($Metadata)
-    $counts=@{}
-    $ids=@($Metadata.services | Where-Object {$_.state -eq 'running' -and $_.component -match '^game-[0-9]+$' -and [string]$_.gameServerId -cmatch '^[A-Za-z0-9_+/-]{22}$'} | ForEach-Object {[string]$_.gameServerId} | Sort-Object -Unique)
-    if(-not $ids.Count -or $Metadata.database.health -ne 'healthy' -or $Metadata.database.state -ne 'running'){return $counts}
+    $counts = @{}
+    $partitions = @($Metadata.services | Where-Object {
+        $_.state -eq 'running' -and $_.component -match '^game-[1-9][0-9]*$'
+    } | ForEach-Object { [int]$_.component.Substring(5) })
+    if (-not $partitions.Count -or $Metadata.database.health -ne 'healthy' -or $Metadata.database.state -ne 'running') { return $counts }
+
+    # The admission server can lag a map transfer. Count each online account once using its current pawn or controller.
+    $sql = @'
+WITH online AS (
+    SELECT DISTINCT ON (ps.account_id)
+        COALESCE(NULLIF(pawn.partition_id, 0), NULLIF(controller.partition_id, 0)) AS partition_id
+    FROM dune.player_state ps
+    LEFT JOIN dune.actors pawn ON pawn.id = ps.player_pawn_id
+    LEFT JOIN dune.actors controller ON controller.id = ps.player_controller_id
+    WHERE ps.online_status::text = 'Online'
+    ORDER BY ps.account_id, ps.last_avatar_activity DESC NULLS LAST, ps.player_controller_id DESC
+)
+SELECT partition_id::text AS partition_id, count(*)::text AS players
+FROM online
+GROUP BY partition_id;
+'@
     try {
-        $quoted=($ids | ForEach-Object {"'$_'"}) -join ','
-        $result=Invoke-DuneSqlQuery -Ip docker -ReadOnly $true -Sql "SELECT server_id::text AS server_id, count(*)::text AS players FROM encrypted_player_state WHERE online_status::text <> 'Offline' AND server_id IN ($quoted) GROUP BY server_id;"
-        if(-not $result.ok){return $counts}
-        foreach($id in $ids){$counts[$id]=0}
-        foreach($row in (ConvertTo-DuneRowMaps -Result $result)){
-            if([string]$row.server_id -cin $ids -and [string]$row.players -match '^\d+$'){$counts[[string]$row.server_id]=[int]$row.players}
+        $result = Invoke-DuneSqlQuery -Ip docker -ReadOnly $true -Sql $sql -MaxRows 1000 -TimeoutSec 5
+        if (-not $result.ok -or $result.truncated) { return @{} }
+        foreach ($partition in $partitions) { $counts[$partition] = 0 }
+        foreach ($row in (ConvertTo-DuneRowMaps -Result $result)) {
+            if ($row.partition_id -notmatch '^[1-9]\d*$' -or $row.players -notmatch '^\d+$') { return @{} }
+            $partition = [int]$row.partition_id
+            if ($counts.ContainsKey($partition)) { $counts[$partition] = [int]$row.players }
         }
-    } catch {return @{}}
+    } catch { return @{} }
     return $counts
 }
 
@@ -195,7 +214,7 @@ function Get-DuneDockerStatus {
         $phase=Get-DuneDockerGamePhase -Service $service -Operation $metadata.operation
         $ready=if($service.ContainsKey('gameReady')){if($service.gameReady){'True'}else{'False'}}else{'Unknown'}
         $age=if($service.startedAt){Format-DuneKubeAge -Start ([DateTimeOffset]::FromUnixTimeSeconds([long]$service.startedAt).UtcDateTime)}else{''}
-        $players=if($service.state -ne 'running'){'0'}elseif($service.gameServerId -and $playerCounts.ContainsKey([string]$service.gameServerId)){[string]$playerCounts[[string]$service.gameServerId]}elseif($service.ContainsKey('players') -and [int]$service.players -gt 0){[string]$service.players}else{'Unknown'}
+        $players=if($service.state -ne 'running'){'0'}elseif($playerCounts.ContainsKey($partition)){[string]$playerCounts[$partition]}elseif($service.ContainsKey('players') -and [int]$service.players -gt 0){[string]$service.players}else{'Unknown'}
         @{map=[string]$definition.map;phase=$phase;ready=$ready;players=$players;age=$age;desiredState=$service.desiredState}
     })
     $coreRunning=@($metadata.services | Where-Object { $_.component -notmatch '^game-[0-9]+$' -and $_.state-ne'running' }).Count-eq 0 -and @($metadata.services).Count-gt 0

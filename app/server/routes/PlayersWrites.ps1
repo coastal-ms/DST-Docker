@@ -33,10 +33,17 @@ Register-DuneRoute -Method POST -Path '/api/gameplay/players/unlock-testing-stat
         if ($null -eq $pawn -or $pawn -le 0 -or $null -eq $controller -or $controller -le 0 -or $null -eq $account -or $account -le 0 -or $confirm -cne 'UNLOCK TESTING STATIONS') {
             Write-DuneError -Response $res -Status 400 -Message 'Confirm the unlock for a current selected character.'; return
         }
+        $challengeLevel = 999
+        if ($null -ne (Get-DuneBodyValue -Body $body -Name 'challenge_level')) {
+            $challengeLevel = Get-DuneBodyInt -Body $body -Name 'challenge_level'
+            if ($null -eq $challengeLevel -or $challengeLevel -lt 1 -or $challengeLevel -gt 999) {
+                Write-DuneError -Response $res -Status 400 -Message 'Choose a whole challenge level from 1 to 999.'; return
+            }
+        }
         $null = @(Get-DuneTestingStationSelection -Station $station)
         Invoke-DunePlayerWriteRoute -Response $res -Action {
             param($ip)
-            Invoke-DunePlayerUnlockTestingStations -Ip $ip -PawnId $pawn -ControllerId $controller -AccountId $account -Station $station
+            Invoke-DunePlayerUnlockTestingStations -Ip $ip -PawnId $pawn -ControllerId $controller -AccountId $account -Station $station -ChallengeLevel $challengeLevel
         }
     } catch { Write-DuneError -Response $res -Status 400 -Message $_.Exception.Message }
 }
@@ -290,7 +297,7 @@ Register-DuneRoute -Method POST -Path '/api/gameplay/players/progression-unlock'
         $pre = [string](Get-DuneBodyValue -Body $body -Name 'preset')
         if ($null -eq $aid -or $aid -le 0) { Write-DuneError -Response $res -Status 400 -Message 'actor_id is required.'; return }
         if (-not $fac) { Write-DuneError -Response $res -Status 400 -Message 'faction is required (atreides|harkonnen).'; return }
-        if (-not $pre) { Write-DuneError -Response $res -Status 400 -Message 'preset is required (ch3_start|rank19_eligible).'; return }
+        if (-not $pre) { Write-DuneError -Response $res -Status 400 -Message 'preset is required (ch3_start|rank19_eligible|rank20).'; return }
         Invoke-DunePlayerWriteRoute -Response $res -Action { param($ip) Invoke-DunePlayerProgressionUnlock -Ip $ip -ActorId $aid -Faction $fac -Preset $pre }
     } catch {
         Write-DuneError -Response $res -Status 500 -Message "Progression unlock failed: $($_.Exception.Message)"
@@ -408,7 +415,7 @@ Register-DuneRoute -Method POST -Path '/api/gameplay/players/fresh-start/restore
     }
 }
 
-# POST /api/gameplay/players/progression/apply-preset  { account_id, preset_id }
+# POST /api/gameplay/players/progression/apply-preset  { account_id, preset_id, include_contracts }
 Register-DuneRoute -Method POST -Path '/api/gameplay/players/progression/apply-preset' -Handler {
     param($req, $res, $routeParams, $body)
     try {
@@ -417,8 +424,12 @@ Register-DuneRoute -Method POST -Path '/api/gameplay/players/progression/apply-p
         # variable (and AllScope), so $pid = ... throws "Cannot overwrite variable
         # PID because it is read-only or constant." See issue: Apply preset failed.
         $presetId = [string](Get-DuneBodyValue -Body $body -Name 'preset_id')
+        $includeContracts = Get-DuneBodyValue -Body $body -Name 'include_contracts'
         if ($null -eq $acc -or $acc -le 0) { Write-DuneError -Response $res -Status 400 -Message 'account_id is required.'; return }
         if (-not $presetId) { Write-DuneError -Response $res -Status 400 -Message 'preset_id is required.'; return }
+        if ($null -ne $includeContracts -and $includeContracts -isnot [bool]) {
+            Write-DuneError -Response $res -Status 400 -Message 'include_contracts must be true or false.'; return
+        }
         Invoke-DunePlayerWriteRoute -Response $res -Action {
             param($ip)
             # Offline-only: completing journey nodes writes journey_story_node rows,
@@ -428,7 +439,7 @@ Register-DuneRoute -Method POST -Path '/api/gameplay/players/progression/apply-p
             if (-not $off.ok) {
                 return @{ ok = $false; error = "Player must be offline to apply a progression preset. $($off.reason)" }
             }
-            Invoke-DunePlayerApplyProgressionPreset -Ip $ip -AccountId $acc -PresetId $presetId
+            Invoke-DunePlayerApplyProgressionPreset -Ip $ip -AccountId $acc -PresetId $presetId -IncludeContracts:([bool]$includeContracts)
         }
     } catch {
         Write-DuneError -Response $res -Status 500 -Message "Apply preset failed: $($_.Exception.Message)"

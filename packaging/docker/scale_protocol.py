@@ -6,6 +6,7 @@ installation's fixed map catalogue and replica/partition fields are writable.
 import copy
 import re
 import configparser
+from director_settings import hagga_transfer_instancing
 
 
 def classic_automatic_maps(source):
@@ -74,6 +75,8 @@ def parse_patch(state,name,patch):
 
 def native_director_ini(source,plan,pins=None,modes=None):
     """Enable the stock demand scaler and retain explicit per-map warm floors."""
+    if any(row['map']=='Survival_1' for row in plan['maps']):
+        source=hagga_transfer_instancing(source)
     pins=pins or {};lines=source.splitlines();sections={};current=None
     for index,line in enumerate(lines):
         match=re.fullmatch(r'\s*\[\s*([^\]]+?)\s*\]\s*',line)

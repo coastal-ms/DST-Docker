@@ -42,7 +42,16 @@ class ScalingTests(unittest.TestCase):
         self.assertIn('; custom note',result);self.assertIn('MaxParties=1',result)
         self.assertIn('[ Survival_1 ]\nEnableAutomaticInstanceScaling=true\nMinServers=1',result)
         self.assertIn('MinServers=0',result)
+        self.assertIn('[ InstancingModes ]\nSurvival_1=Dimension\n',result)
         self.assertEqual(native_director_ini(result,{'maps':self.maps}),result)
+
+    def test_hagga_uses_dimension_registration_without_changing_other_modes(self):
+        source = ('[ InstancingModes ]\nOvermap=SingleServer\nSurvival_1=ClassicalInstancing ; keep note\n'
+                  'SH_Arrakeen=ClassicalInstancing\n')
+        plan = {'maps': self.maps}
+        result = native_director_ini(source, plan)
+        self.assertIn('Overmap=SingleServer\nSurvival_1=Dimension ; keep note\nSH_Arrakeen=ClassicalInstancing\n', result)
+        self.assertEqual(native_director_ini(result, plan), result)
 
 
 if __name__=='__main__':unittest.main()

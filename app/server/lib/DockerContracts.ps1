@@ -1,5 +1,5 @@
 function Get-DuneDockerContractPayload {
-    param([string[]]$ContractIds,[switch]$Reverse)
+    param([string[]]$ContractIds,[switch]$Reverse,[switch]$PreserveFactionStanding)
     if(-not $ContractIds -or $ContractIds.Count -eq 0){return @{ok=$false;error='contract_ids[] is required.'}}
     _Load-DuneTagsData
     $names=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -22,7 +22,10 @@ function Get-DuneDockerContractPayload {
         }
     }
     $bumps=@()
-    if(-not $Reverse){
+    if($PreserveFactionStanding){
+        $tags.RemoveWhere([Predicate[string]]{param($tag) $tag -like 'Faction.*'}) | Out-Null
+        $remove.RemoveWhere([Predicate[string]]{param($tag) $tag -like 'Faction.*'}) | Out-Null
+    } elseif(-not $Reverse){
         $floors=Get-DuneTierBumpFromTags -Tags @($tags)
         $bumps=@(foreach($name in $floors.Keys){@{name=[string]$name;minimum=[int]$floors[$name]}})
     }
@@ -33,9 +36,9 @@ function Get-DuneDockerContractPayload {
 }
 
 function Invoke-DuneDockerPlayerContracts {
-    param([string]$Ip,[long]$AccountId,[string[]]$ContractIds,[switch]$Reverse)
+    param([string]$Ip,[long]$AccountId,[string[]]$ContractIds,[switch]$Reverse,[switch]$PreserveFactionStanding)
     if($AccountId -le 0){return @{ok=$false;error='account_id is required.'}}
-    $resolved=Get-DuneDockerContractPayload -ContractIds $ContractIds -Reverse:$Reverse
+    $resolved=Get-DuneDockerContractPayload -ContractIds $ContractIds -Reverse:$Reverse -PreserveFactionStanding:$PreserveFactionStanding
     if(-not $resolved.ok){return $resolved}
     $sql=Get-DuneDockerContractSql -AccountId $AccountId -Payload $resolved.payload -Reverse:$Reverse
     $reply=Invoke-DuneSqlQuery -Ip $Ip -Sql $sql -ReadOnly $false -MaxRows 1 -TimeoutSec 60 -Bulk

@@ -1,4 +1,4 @@
-﻿# Tests pure-function helpers in PlayersWrites.ps1 and GameplayPlayers.ps1.
+# Tests pure-function helpers in PlayersWrites.ps1 and GameplayPlayers.ps1.
 # No DB / network — all in-memory.
 
 BeforeAll {
@@ -1061,6 +1061,7 @@ Describe 'Invoke-DunePlayerResetJobSkills refund' -Tag 'Pure' {
 }
 
 Describe 'Invoke-DunePlayerResetFaction tag coverage' -Tag 'Pure' {
+    BeforeAll { Import-DstLib 'Database.ps1' }
     It 'removes both singular and plural faction dialogue tag namespaces' {
         $body = (Get-Command Invoke-DunePlayerResetFaction).ScriptBlock.ToString()
 
@@ -1068,6 +1069,47 @@ Describe 'Invoke-DunePlayerResetFaction tag coverage' -Tag 'Pure' {
         $body | Should -Match "tag LIKE 'DialogueFlags\.Factions\.%'"
         $body | Should -Match "tag LIKE 'Faction\.%'"
         $body | Should -Match "tag LIKE 'FactionStoryline%'"
+    }
+
+    It 'resets faction journeys and both Landsraad onboarding branches with active faction contracts in the same transaction' {
+        $rawCatalog = Get-Content (Join-Path (Get-DstRepoRoot) 'app/data/dune-tags.json') -Raw | ConvertFrom-Json -AsHashtable
+        $script:resetFactionCatalog = @{contractChains=$rawCatalog.contract_chains;contractTags=$rawCatalog.contract_tags}
+        Mock Get-DuneTagsData { $script:resetFactionCatalog }
+        Mock Get-DunePlayerControllerFromAccount { 89L }
+        Mock Get-DunePlayerPawnFromAccount { 90L }
+        $script:factionResetSql = ''
+        Mock Invoke-DuneSqlQuery {
+            if (-not $ReadOnly) { $script:factionResetSql = $Sql }
+            @{ok=$true;rows=@(@{name='Fixture';tag_n='3';node_n='6';contract_n='2';lore_n='0'})}
+        }
+        $r = Invoke-DunePlayerResetFaction -Ip fixture -AccountId 42 -Faction both
+        $r.ok | Should -BeTrue
+        $r.nodes | Should -Be 6
+        $r.contracts | Should -Be 2
+        Should -Invoke Invoke-DuneSqlQuery -Times 1 -Exactly -ParameterFilter { -not $ReadOnly -and $Bulk }
+        $script:factionResetSql | Should -Match '(?s)^BEGIN;.*COMMIT;'
+        $script:factionResetSql | Should -Match "left\(story_node_id,length\('DA_FQ_ClimbTheRanks\.'\)\)"
+        $script:factionResetSql | Should -Match "DA_SQ_OverlandMap\.AtreLandsraadMission\.'"
+        $script:factionResetSql | Should -Match "DA_SQ_OverlandMap\.HarkLandsraadMission\.'"
+        $script:factionResetSql | Should -Match 'has_pending_reward=false'
+        $script:factionResetSql | Should -Match '(?s)DELETE FROM dune\.items.*actor_id=90::bigint AND inventory_type=29'
+        $script:factionResetSql | Should -Match "IN \('Fac_Atre_','Fac_Hark_'\)"
+        $script:factionResetSql | Should -Match 'Survival1_Deserters1_01'
+        $script:factionResetSql | Should -Match 'Survival1_SandFlies2_01'
+        $script:factionResetSql | Should -Match 'Survival1_Slavers2_01'
+        $script:factionResetSql | Should -Match 'Survival1_Deserters2_01'
+        $script:factionResetSql | Should -Match 'Contract\.Tracking\.Completed\.Deserters1_Contract1'
+        $script:factionResetSql | Should -Not -Match 'Survival1_Slavers1_06'
+        $script:factionResetSql | Should -Match 'NOT EXISTS \(SELECT 1 FROM dune\.items it WHERE'
+    }
+
+    It 'keeps faction progression intact when Docker cannot resolve a pawn for contract reset' {
+        Mock Get-DunePlayerControllerFromAccount { 89L }
+        Mock Get-DunePlayerPawnFromAccount { 0L }
+        Mock Invoke-DuneSqlQuery { throw 'No mutation expected.' }
+        $r = Invoke-DunePlayerResetFaction -Ip fixture -AccountId 42 -Faction both
+        $r.ok | Should -BeFalse
+        Should -Invoke Invoke-DuneSqlQuery -Times 0 -Exactly
     }
 }
 

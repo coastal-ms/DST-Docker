@@ -99,7 +99,8 @@ $script:DuneFactionTierThresholds = @(
     0, 99, 249, 499, 999, 1999, 2224, 2524, 2899, 3349, 3874,
     4474, 5149, 5899, 6724, 7624, 8599, 9649, 10774, 11974, 12474
 )
-$script:DuneFactionRepCap = 12474
+# The live admin tier setter uses the first point above the Rank 20 threshold.
+$script:DuneFactionRepCap = $script:DuneFactionTierThresholds[20] + 1
 
 function Get-DuneFactionDisplayName {
     param([int]$Id)
@@ -131,8 +132,9 @@ function Get-DuneFactionTierName {
 
 function Convert-DuneRepToTier {
     param([int]$Rep)
+    if ($Rep -ge $script:DuneFactionRepCap) { return 20 }
     $tier = 0
-    for ($i = 1; $i -le 20; $i++) {
+    for ($i = 1; $i -le 19; $i++) {
         if ($Rep -ge $script:DuneFactionTierThresholds[$i]) { $tier = $i }
         else { break }
     }
@@ -195,7 +197,7 @@ function Invoke-DunePlayerGiveFactionRep {
         if (-not $cr.ok) { return @{ ok = $false; error = "lookup current rep: $($cr.error)" } }
         $cmaps = ConvertTo-DuneRowMaps -Result $cr
         $current = if ($cmaps.Count -ge 1) { [int](ConvertTo-DuneInt $cmaps[0]['rep']) } else { 0 }
-        $newRep = $current + $Delta
+        $newRep = [long]$current + $Delta
         if ($newRep -lt 0) { $newRep = 0 }
         if ($newRep -gt $script:DuneFactionRepCap) { $newRep = $script:DuneFactionRepCap }
         $compSql = Get-DuneFactionComponentUpsertSql -ActorId $ActorId -FactionName $factionName -Rep $newRep

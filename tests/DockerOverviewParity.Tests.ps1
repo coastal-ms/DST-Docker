@@ -36,14 +36,21 @@ Describe 'Docker Overview current observations' {
         Sync-DuneFuncomInstalledBuild -InstalledBuild '' | Should -BeFalse
         $script:state.installedBuild | Should -Be '119'
     }
-    It 'counts online characters only against the current running server identities' {
-        $id='A'*22;$other='B'*22
-        Mock Invoke-DuneSqlQuery {param($Ip,$ReadOnly,$Sql);@{ok=$true;rows=@(@{server_id=('A'*22);players='2'},@{server_id=('B'*22);players='9'})}}
-        $metadata=@{database=@{health='healthy';state='running'};services=@(@{component='game-8';state='running';gameServerId=$id},@{component='game-1';state='exited';gameServerId=$other})}
+    It 'counts each online account in its current running partition instead of its admission server' {
+        Mock Invoke-DuneSqlQuery {@{ok=$true;rows=@(@{partition_id='8';players='2'},@{partition_id='3';players='1'})}}
+        $metadata=@{database=@{health='healthy';state='running'};services=@(
+            @{component='game-8';state='running'},
+            @{component='game-1';state='running'},
+            @{component='game-3';state='exited'}
+        )}
         $counts=Get-DuneDockerPlayerCounts -Metadata $metadata
-        $counts[$id] | Should -Be 2
-        $counts.ContainsKey($other) | Should -BeFalse
-        Should -Invoke Invoke-DuneSqlQuery -Times 1 -ParameterFilter {$ReadOnly -and $Sql -match 'online_status' -and $Sql -notmatch ('B'*22)}
+        $counts[8] | Should -Be 2
+        $counts[1] | Should -Be 0
+        $counts.ContainsKey(3) | Should -BeFalse
+        Should -Invoke Invoke-DuneSqlQuery -Times 1 -ParameterFilter {
+            $ReadOnly -and $Ip -eq 'docker' -and $Sql -match 'DISTINCT ON \(ps.account_id\)' -and
+            $Sql -match 'COALESCE\(NULLIF\(pawn.partition_id, 0\), NULLIF\(controller.partition_id, 0\)\)'
+        }
     }
     It 'does not turn a failed database observation into a zero-player result' {
         Mock Invoke-DuneSqlQuery {@{ok=$false}}
