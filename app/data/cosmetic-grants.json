@@ -1,4 +1,18 @@
 {
+  "bulk_building_research_exclusions": [
+    "AmmoContainer_Patent",
+    "ComponentsContainer_Patent",
+    "FastRefinery_Patent",
+    "IceRefinery_Patent",
+    "IsotopeGenerator_Patent",
+    "MedicalContainer_Patent",
+    "OreContainer_Patent",
+    "PolarFabricator_Patent",
+    "SandContainer_Patent",
+    "SchematicContainer_Patent",
+    "SuperCooler_Patent",
+    "WaterTower_Patent"
+  ],
   "catalog_groups": {
     "Halloween2026_PlagueDoctorMask_Hood": "Armor & Suit Sets",
     "Halloween2026_PlagueDoctorMask_NoHood": "Armor & Suit Sets",

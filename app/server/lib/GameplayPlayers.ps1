@@ -61,6 +61,7 @@ SELECT i.id, i.template_id, i.stack_size, COALESCE(i.quality_level, 0) AS qualit
        )) AS is_reserve,
        COALESCE((i.stats->'FItemStackAndDurabilityStats'->1->>'CurrentDurability'), 'N/A') AS durability,
        COALESCE((i.stats->'FItemStackAndDurabilityStats'->1->>'MaxDurability'), 'N/A')     AS max_durability,
+       i.stats->'FItemStackAndDurabilityStats'->1->>'DecayedMaxDurability'               AS decayed_max_durability,
        COALESCE((i.stats->'FFillableItemStats'->1->>'CurrentAmount'), 'N/A')               AS water_amount,
        COALESCE((i.stats->'FFillableItemStats'->1->>'FillableType'), '')                   AS water_type,
        i.stats->'FFillableItemStats'->1->>'MaxAmount' AS water_capacity,
@@ -70,8 +71,7 @@ SELECT i.id, i.template_id, i.stack_size, COALESCE(i.quality_level, 0) AS qualit
                THEN COALESCE(i.stats->'FWeaponItemStats'->1->>'CurrentAmmo', '0')
            ELSE 'N/A'
        END                                                                                AS current_ammo,
-       NOT (i.stats ? 'FWeaponItemStats') AS weapon_stats_missing,
-       NOT (i.stats ? 'FFillableItemStats') AS water_stats_missing
+       NOT (i.stats ? 'FWeaponItemStats') AS weapon_stats_missing
 FROM dune.items i
 JOIN dune.inventories inv ON i.inventory_id = inv.id
 WHERE inv.actor_id = {0}::bigint
@@ -153,16 +153,27 @@ function Get-DunePlayerDetailLive {
     foreach ($r in (ConvertTo-DuneRowMaps -Result $invRes)) {
         $tmpl = [string]$r['template_id']
         $defaults = Get-DuneItemStatDefaults -TemplateId $tmpl
+        $rule = Get-DuneGameplayItemRule -TemplateId $tmpl
         $ammo = [string]$r['current_ammo']
+        $durability = [string]$r['durability']
+        $maxDurability = [string]$r['max_durability']
+        $decayedMaxDurability = $null
         $water = [string]$r['water_amount']
         $waterType = [string]$r['water_type']
-        if ((Get-DuneGameplayItemRule -TemplateId $tmpl).uses_power_instead_of_ammo) {
+        if ($rule.uses_power_instead_of_ammo) {
             $ammo = 'N/A'
         } elseif ((Test-DuneTruthy $r['weapon_stats_missing']) -and $defaults.FWeaponItemStats) {
             $ammo = '0'
         }
-        if ((Test-DuneTruthy $r['water_stats_missing']) -and $defaults.FFillableItemStats) { $water='0';$waterType='Water' }
-        if ($waterType -eq 'None' -and $defaults.FFillableItemStats) { $waterType='Water' }
+        if ($defaults.FFillableItemStats -and $waterType -in @('', 'None', 'Water')) {
+            $waterType = 'Water'
+            if ($water -in @('', 'N/A')) { $water = '0' }
+        }
+        if ($tmpl -match $script:DuneLiterjonTemplatePattern) {
+            if ($durability -in @('', 'N/A')) { $durability = '0' }
+            if ($maxDurability -in @('', 'N/A')) { $maxDurability = Format-DuneFloatForSql -Value ([double]$rule.max_durability) }
+            if ($r['decayed_max_durability'] -notin @($null, '', 'N/A')) { $decayedMaxDurability = [string]$r['decayed_max_durability'] }
+        }
         $inventory += [ordered]@{
             id             = (ConvertTo-DuneInt $r['id'])
             template_id    = $tmpl
@@ -173,8 +184,9 @@ function Get-DunePlayerDetailLive {
             inventory_id   = (ConvertTo-DuneInt $r['inventory_id'])
             inventory_type = (ConvertTo-DuneInt $r['inventory_type'])
             is_reserve     = (Test-DuneTruthy $r['is_reserve'])
-            durability     = [string]$r['durability']
-            max_durability = [string]$r['max_durability']
+            durability     = $durability
+            max_durability = $maxDurability
+            decayed_max_durability = $decayedMaxDurability
             water_amount   = $water
             water_type     = $waterType
             water_capacity = $(if($r['water_capacity'] -match '^\d+(\.\d+)?$'){[double]$r['water_capacity']}elseif($defaults.FFillableItemStats){[double]$defaults.FFillableItemStats[1].MaxAmount}else{0})
@@ -661,7 +673,9 @@ WHERE i.id = $ItemId::bigint
 # the UI: lets the operator override Max / Current / DecayedMax manually when the
 # catalog max-guess is wrong or the durability values are otherwise broken. No
 # offline gate (same as the wrench Repair button); rejects negatives, NaN, and
-# infinities. Items without a durability block are left untouched.
+# infinities. An explicit save can initialize a missing block on known Literjons.
+$script:DuneLiterjonTemplatePattern = '^(literjon(_0[3-9]|_t6)?|highcapacityliterjon(_0[2-6])?|decajon)$'
+
 function Invoke-DunePlayerSetItemDurability {
     param(
         [string]$Ip, [long]$ItemId,
@@ -682,15 +696,23 @@ function Invoke-DunePlayerSetItemDurability {
     $mv = Format-DuneFloatForSql -Value $Max
     $cv = Format-DuneFloatForSql -Value $Current
     $dv = Format-DuneFloatForSql -Value $Decayed
+    $isLiterjon = "i.template_id ~* '$script:DuneLiterjonTemplatePattern'"
 
     $sql = @"
 UPDATE dune.items i
-SET stats = jsonb_set(jsonb_set(jsonb_set(i.stats,
+SET stats = jsonb_set(jsonb_set(jsonb_set(
+        CASE WHEN ($isLiterjon)
+                  AND jsonb_typeof(i.stats->'FItemStackAndDurabilityStats'->1) IS DISTINCT FROM 'object'
+             THEN jsonb_set(
+                 CASE WHEN jsonb_typeof(i.stats) = 'object' THEN i.stats ELSE '{}'::jsonb END,
+                 '{FItemStackAndDurabilityStats}',
+                 jsonb_build_array(COALESCE(NULLIF(i.stats->'FItemStackAndDurabilityStats'->0, 'null'::jsonb), '[]'::jsonb), '{}'::jsonb), true)
+             ELSE i.stats END,
         '{FItemStackAndDurabilityStats,1,MaxDurability}',        to_jsonb($mv::float8), true),
         '{FItemStackAndDurabilityStats,1,CurrentDurability}',    to_jsonb($cv::float8), true),
         '{FItemStackAndDurabilityStats,1,DecayedMaxDurability}', to_jsonb($dv::float8), true)
 WHERE i.id = $ItemId::bigint
-  AND i.stats ? 'FItemStackAndDurabilityStats'
+  AND (i.stats ? 'FItemStackAndDurabilityStats' OR ($isLiterjon))
 RETURNING i.id::text AS item_id;
 "@
     $res = Invoke-DuneSqlQuery -Ip $Ip -Sql $sql -ReadOnly $false -MaxRows 1 -TimeoutSec 30
@@ -720,19 +742,28 @@ function Invoke-DunePlayerSetItemWater {
     if ($Amount -lt 0) { return @{ ok = $false; error = 'amount must be >= 0.' } }
     $wv = Format-DuneFloatForSql -Value $Amount
     $waterDefaults = Get-DuneItemStatDefaultsSql -Block FFillableItemStats
+    $fillableType = "i.stats->'FFillableItemStats'->1->>'FillableType'"
+    $knownContainer = "$waterDefaults ? lower(i.template_id)"
+    $fillable = @"
+CASE WHEN $knownContainer THEN
+    jsonb_build_array(
+        COALESCE(NULLIF(i.stats->'FFillableItemStats'->0, 'null'::jsonb), '[]'::jsonb),
+        ($waterDefaults -> lower(i.template_id) -> 1) ||
+        CASE WHEN jsonb_typeof(i.stats->'FFillableItemStats'->1) = 'object'
+             THEN i.stats->'FFillableItemStats'->1 ELSE '{}'::jsonb END)
+ELSE i.stats->'FFillableItemStats' END
+"@
 
     $sql = @"
 UPDATE dune.items i
 SET stats = jsonb_set(
-        jsonb_set(jsonb_set(i.stats, '{FFillableItemStats}',
-            COALESCE(i.stats->'FFillableItemStats', $waterDefaults -> lower(i.template_id)), true),
+        jsonb_set(jsonb_set(CASE WHEN jsonb_typeof(i.stats) = 'object' THEN i.stats ELSE '{}'::jsonb END,
+            '{FFillableItemStats}', $fillable, true),
             '{FFillableItemStats,1,FillableType}', '"Water"'::jsonb, true),
         '{FFillableItemStats,1,CurrentAmount}', to_jsonb($wv::float8), true)
 WHERE i.id = $ItemId::bigint
-  AND ((i.stats->'FFillableItemStats'->1->>'FillableType' = 'Water')
-       OR ($waterDefaults ? lower(i.template_id)
-           AND (NOT (i.stats ? 'FFillableItemStats')
-                OR i.stats->'FFillableItemStats'->1->>'FillableType' = 'None')))
+  AND (($fillableType = 'Water')
+       OR (($knownContainer) AND COALESCE($fillableType, '') IN ('', 'None')))
 RETURNING i.id::text AS item_id;
 "@
     $res = Invoke-DuneSqlQuery -Ip $Ip -Sql $sql -ReadOnly $false -MaxRows 1 -TimeoutSec 30 -Bulk
@@ -1183,7 +1214,7 @@ ORDER BY pfr.faction_id;
         }
     }
     $stats['faction_reps'] = $reps
-    $stats['faction_rep_cap'] = if (Get-Variable -Name DuneFactionRepCap -Scope Script -ErrorAction SilentlyContinue) { [int]$script:DuneFactionRepCap } else { 12474 }
+    $stats['faction_rep_cap'] = if (Get-Variable -Name DuneFactionRepCap -Scope Script -ErrorAction SilentlyContinue) { [int]$script:DuneFactionRepCap } else { 12475 }
 
     # Scrip (Landsraad Scrip) balance — shown read-only beside the Give Scrip
     # action so admins see the current standing without guessing.
@@ -1498,7 +1529,7 @@ function Get-DunePlayerStatsDemo {
             [ordered]@{ faction_id = 1; faction_name = 'Atreides';  reputation = 8400 }
             [ordered]@{ faction_id = 2; faction_name = 'Harkonnen'; reputation = 1200 }
         )
-        faction_rep_cap = 12474
+        faction_rep_cap = 12475
         scrip = 3250; intel = 540; intel_max = 2779
     }
 }

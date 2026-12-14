@@ -668,17 +668,22 @@ ORDER BY class;
 
 # ----- §1.8 GET /players/{id}/dungeons ------------------------------------
 function Get-DunePlayerDungeonsLive {
-    param([string]$Ip, [long]$PlayerId)
+    param([string]$Ip, [long]$PlayerId, [switch]$LatestReal)
     if ($PlayerId -le 0) { return @{ ok = $false; error = 'player_id is required.' } }
+    $distinct = if ($LatestReal) { 'DISTINCT ON (dc.dungeon_id) ' } else { '' }
+    $realOnly = if ($LatestReal) { 'AND NOT (dc.duration_ms = 2147483647 AND dc.players_num = 1)' } else { '' }
+    # Funcom writes a row when LogDungeonScaling reports a clear. DST unlocks use a sentinel duration.
+    # Completions have no timestamp. The completion ID gives the recorded order.
+    $order = if ($LatestReal) { 'dc.dungeon_id, dc.completion_id DESC' } else { 'dc.completion_id DESC' }
     $sql = @"
-SELECT dc.dungeon_id, dc.difficulty::text AS difficulty,
+SELECT ${distinct}dc.dungeon_id, dc.difficulty::text AS difficulty,
        dc.duration_ms::text AS duration_ms,
        dc.players_num::int AS players_num,
        dc.completion_id::text AS completion_id
 FROM dune.dungeon_completion_players dcp
 JOIN dune.dungeon_completion dc ON dc.completion_id = dcp.completion_id
-WHERE dcp.player_id = $PlayerId::bigint
-ORDER BY dc.completion_id DESC
+WHERE dcp.player_id = $PlayerId::bigint $realOnly
+ORDER BY $order
 LIMIT 100;
 "@
     $r = Invoke-DuneSqlQuery -Ip $Ip -Sql $sql -ReadOnly $true -MaxRows 100 -TimeoutSec 15

@@ -218,6 +218,18 @@ Describe 'Bulk building set catalog' {
             $bulk | Should -Contain $id
         }
     }
+    It 'keeps Polar Research progression out of bulk while keeping Polar decor' {
+        $catalog = (Get-DuneCosmeticsCatalog).templates
+        $bulk = (Get-DuneBuildingSetGrantCatalog).template
+        foreach ($id in @('AmmoContainer_Patent', 'ComponentsContainer_Patent', 'FastRefinery_Patent',
+            'IceRefinery_Patent', 'IsotopeGenerator_Patent', 'MedicalContainer_Patent', 'OreContainer_Patent',
+            'PolarFabricator_Patent', 'SandContainer_Patent', 'SchematicContainer_Patent',
+            'SuperCooler_Patent', 'WaterTower_Patent')) {
+            $bulk | Should -Not -Contain $id
+            ($catalog | Where-Object template -eq $id).bulk_exclusion | Should -Match 'Polar Research progression'
+        }
+        $bulk | Should -Contain 'MTX_WaterCrisis_Polar_Cap_Map_Table_Patent'
+    }
     It 'keeps developer storage individually available and out of bulk' {
         (Get-DuneCosmeticsCatalog).templates.template | Should -Contain 'Developer_Storage_Container_Patent'
         (Get-DuneBuildingSetGrantCatalog).template | Should -Not -Contain 'Developer_Storage_Container_Patent'

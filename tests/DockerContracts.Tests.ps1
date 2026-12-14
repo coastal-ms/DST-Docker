@@ -24,6 +24,13 @@ Describe 'Native contract catalog payload' {
         $result.payload['remove']|Should -Contain 'Contract.Tracking.FactionStory.ShowSkorda'
         ($result.payload.bumps | Where-Object name -eq Atreides).minimum|Should -BeGreaterOrEqual 250
     }
+    It 'keeps faction standing unchanged when completing a faction preset contract' {
+        $result=Get-DuneDockerContractPayload -ContractIds @('DA_CT_Fac_Atre_Rank01_04_TestLoyalty') -PreserveFactionStanding
+        $result.ok | Should -BeTrue
+        $result.payload.bumps.Count | Should -Be 0
+        @($result.payload['add'] + $result.payload['remove'] | Where-Object { $_ -like 'Faction.*' }).Count | Should -Be 0
+        $result.payload.contracts | Should -Contain 'DA_CT_Fac_Atre_Rank01_04_TestLoyalty'
+    }
     It 'completes Loop Zero by removing its verified flag and rejects reversal' {
         $result=Get-DuneDockerContractPayload -ContractIds @('Halloween_Week3_03')
         $result.ok|Should -BeTrue
@@ -34,7 +41,7 @@ Describe 'Native contract catalog payload' {
     }
     It 'exposes the five Counter-Insurgency steps with their game chain title' {
         $catalog=Get-DuneContractCatalog
-        $catalog.total|Should -Be 283
+        $catalog.total|Should -Be 284
         @($catalog.contracts | Where-Object {$_.chains -contains 'Counter-Insurgency'}).Count|Should -Be 5
     }
     It 'rejects mixed unknown IDs before submitting a transaction' {

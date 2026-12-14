@@ -16,6 +16,32 @@ function open(){render(<PlayerItemToolsSection player={player} canWrite demo ref
 beforeEach(()=>{vi.mocked(getPlayerDetail).mockResolvedValue(detail);vi.mocked(repairInventoryItem).mockResolvedValue({ok:true,message:'Repair saved.'});vi.mocked(repairGear).mockResolvedValue({ok:true,message:'Gear repaired.'})})
 afterEach(()=>{cleanup();vi.clearAllMocks()})
 describe('Player inventory pages and editor refresh',()=>{
+  it('shows durability and an editable zero water level for every empty Literjon variant', async () => {
+    const templates = [
+      'Literjon', 'Literjon_03', 'Literjon_04', 'Literjon_05', 'Literjon_06',
+      'Literjon_07', 'Literjon_08', 'Literjon_09', 'Literjon_T6', 'Decajon',
+      'HighCapacityLiterjon', 'HighCapacityLiterjon_02', 'HighCapacityLiterjon_03',
+      'HighCapacityLiterjon_04', 'HighCapacityLiterjon_05', 'HighCapacityLiterjon_06',
+    ]
+    vi.mocked(getPlayerDetail).mockResolvedValue({
+      ...detail,
+      inventory: templates.map((template, index) => ({
+        ...item, id: index + 1, name: template, template_id: template,
+        durability: '0', water_amount: '0', water_type: 'Water',
+      })),
+    })
+    open()
+    await screen.findByText(templates[0])
+    for (const template of templates) {
+      fireEvent.click(screen.getByText(template))
+      const durability = screen.getByRole('spinbutton', { name: 'CurrentDurability' })
+      const water = screen.getByRole('spinbutton', { name: 'Water amount (Water)' })
+      expect(durability).toBeEnabled()
+      expect(water).toBeEnabled()
+      expect(water).toHaveValue(0)
+    }
+  })
+
   it('refreshes the expanded durability fields after repair and explicit Refresh',async()=>{
     open();fireEvent.click(await screen.findByText('Test knife'))
     expect(screen.getByRole('spinbutton',{name:'CurrentDurability'})).toHaveValue(96.669998)

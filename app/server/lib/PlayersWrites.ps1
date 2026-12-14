@@ -240,7 +240,11 @@ function Get-DuneTierBumpFromTags {
 # Writes tags via dune.update_player_tags + tier-bump cascade. Returns
 # @{ ok=$true; extra="<message fragment>" }.
 function Invoke-DuneApplyTagsWithTierBump {
-    param([string]$Ip, [long]$AccountId, [string[]]$Tags, [string[]]$RemoveTags)
+    param([string]$Ip, [long]$AccountId, [string[]]$Tags, [string[]]$RemoveTags, [switch]$PreserveFactionStanding)
+    if ($PreserveFactionStanding) {
+        $Tags = @($Tags | Where-Object { $_ -and $_ -notlike 'Faction.*' })
+        $RemoveTags = @($RemoveTags | Where-Object { $_ -and $_ -notlike 'Faction.*' })
+    }
     $addCount = if ($Tags) { @($Tags).Count } else { 0 }
     $remCount = if ($RemoveTags) { @($RemoveTags).Count } else { 0 }
     if ($addCount -eq 0 -and $remCount -eq 0) { return @{ ok = $true; extra = '' } }
@@ -255,6 +259,7 @@ function Invoke-DuneApplyTagsWithTierBump {
     if ($addCount -gt 0) { $extra += ", +$addCount tag(s)" }
     if ($remCount -gt 0) { $extra += ", -$remCount tag(s)" }
 
+    if ($PreserveFactionStanding) { return @{ ok = $true; extra = $extra } }
     $bumps = Get-DuneTierBumpFromTags -Tags $Tags
     if ($bumps.Count -eq 0) { return @{ ok = $true; extra = $extra } }
 
@@ -276,11 +281,9 @@ function Invoke-DuneApplyTagsWithTierBump {
         $rep = [int]$bumps[$faction]
         $curSql = "SELECT COALESCE(reputation_amount, 0)::text AS rep FROM dune.player_faction_reputation WHERE actor_id = $controllerID::bigint AND faction_id = $fid::smallint;"
         $cur = Invoke-DuneSqlQuery -Ip $Ip -Sql $curSql -ReadOnly $true -MaxRows 1 -TimeoutSec 10
-        $current = 0
-        if ($cur.ok) {
-            $cmaps = ConvertTo-DuneRowMaps -Result $cur
-            if ($cmaps.Count -ge 1) { $current = [int](ConvertTo-DuneInt $cmaps[0]['rep']) }
-        }
+        if (-not $cur.ok) { return @{ ok = $false; error = "read $faction reputation: $($cur.error)" } }
+        $cmaps = ConvertTo-DuneRowMaps -Result $cur
+        $current = if ($cmaps.Count -ge 1) { [int](ConvertTo-DuneInt $cmaps[0]['rep']) } else { 0 }
         if ($current -ge $rep) { continue }
 
         $sql1 = "SELECT dune.set_player_faction_reputation($controllerID::bigint, $fid::smallint, $rep::integer);"
@@ -1283,7 +1286,8 @@ function Invoke-DunePlayerProgressionUnlock {
     switch ($presetLower) {
         'ch3_start'        { $targetTier = 5 }
         'rank19_eligible'  { $targetTier = 19 }
-        default { return @{ ok = $false; error = 'preset must be ch3_start or rank19_eligible' } }
+        'rank20'           { $targetTier = 20 }
+        default { return @{ ok = $false; error = 'preset must be ch3_start, rank19_eligible, or rank20' } }
     }
 
     # actor -> account + controller
@@ -1305,6 +1309,9 @@ LIMIT 1;
     if ($controllerID -le 0) { return @{ ok = $false; error = "actor $ActorId has no controller (player_state row missing)." } }
 
     $factionName = Get-DuneFactionDisplayName $factionID
+    if ($targetTier -eq 20) {
+        return Invoke-DunePlayerSetFactionTier -Ip $Ip -ActorId $controllerID -FactionId $factionID -Tier $targetTier
+    }
     $targetRep = $script:DuneFactionTierThresholds[$targetTier]
     if ($targetTier -gt 0) { $targetRep++ }
 
@@ -1384,6 +1391,17 @@ COMMIT;
 # faction reputation + alignment, and deletes every faction/rank/recruitment tag
 # for the chosen faction (or both). Offline-only — the game holds this state in
 # RAM while connected. $Faction = 'atreides' | 'harkonnen' | 'both'.
+function Get-DuneFactionFortressContracts {
+    param([ValidateSet('Atre','Hark','Both')][string]$Faction, $Catalog)
+    $chains = @(
+        if ($Faction -in 'Atre','Both') { 'The Absent Colonel'; 'Payload'; 'The Tisiphone' }
+        if ($Faction -in 'Hark','Both') { 'Cleanup Detail'; 'Counter Agent'; 'Pinching Spice' }
+    )
+    foreach ($id in $Catalog.contractChains.Keys) {
+        if (@($Catalog.contractChains[$id] | Where-Object { $_ -in $chains }).Count) { $id }
+    }
+}
+
 function Invoke-DunePlayerResetFaction {
     param([string]$Ip, [long]$AccountId, [string]$Faction, [bool]$Deep = $false, [switch]$BuildOnly)
     if ($AccountId -le 0) { return @{ ok = $false; error = 'account_id is required.' } }
@@ -1394,10 +1412,31 @@ function Invoke-DunePlayerResetFaction {
     $controllerID = Get-DunePlayerControllerFromAccount -Ip $Ip -AccountId $AccountId
     if ($controllerID -le 0) { return @{ ok = $false; error = "no player_controller for account $AccountId." } }
     $pawnID = Get-DunePlayerPawnFromAccount -Ip $Ip -AccountId $AccountId
+    if ($pawnID -le 0) { return @{ ok = $false; error = 'The character could not be verified for faction contract reset.' } }
 
     $factions = if ($fl -eq 'both') { @('Atreides','Harkonnen') } else { @((Get-Culture).TextInfo.ToTitleCase($fl)) }
     $charScope = "character_id IN (SELECT id FROM dune.player_state WHERE account_id=$AccountId::bigint)"
     $isBoth = ($fl -eq 'both')
+    $catalog = Get-DuneTagsData
+    $fortressFaction = switch ($fl) { 'atreides' { 'Atre' }; 'harkonnen' { 'Hark' }; default { 'Both' } }
+    $fortressContracts = @(Get-DuneFactionFortressContracts -Faction $fortressFaction -Catalog $catalog)
+    $fortressNames = ConvertTo-DunePgTextArray @($fortressContracts | ForEach-Object { $_.Substring('DA_CT_'.Length) })
+    $fortressTags = ConvertTo-DunePgTextArray @($fortressContracts | ForEach-Object { $catalog.contractTags[$_] } | Sort-Object -Unique)
+    $factionJourney = @"
+(story_node_id='DA_FQ_ClimbTheRanks'
+ OR left(story_node_id,length('DA_FQ_ClimbTheRanks.'))='DA_FQ_ClimbTheRanks.'
+ OR story_node_id IN ('DA_SQ_OverlandMap.AtreLandsraadMission','DA_SQ_OverlandMap.HarkLandsraadMission')
+ OR left(story_node_id,length('DA_SQ_OverlandMap.AtreLandsraadMission.'))='DA_SQ_OverlandMap.AtreLandsraadMission.'
+ OR left(story_node_id,length('DA_SQ_OverlandMap.HarkLandsraadMission.'))='DA_SQ_OverlandMap.HarkLandsraadMission.')
+"@
+    $factionContract = @"
+template_id='ContractItem'
+  AND inventory_id IN (SELECT id FROM dune.inventories WHERE actor_id=$pawnID::bigint AND inventory_type=29)
+  AND (
+      left(stats->'FContractItemStats'->1->'ContractName'->>'Name',9) IN ('Fac_Atre_','Fac_Hark_')
+      OR stats->'FContractItemStats'->1->'ContractName'->>'Name'=ANY($fortressNames)
+  )
+"@
 
     # Build the tag LIKE patterns for the wipe. The wildcard %Atreides%/%Harkonnen%/
     # %Atre%/%Hark% patterns handle per-faction suffixed tags (e.g.
@@ -1455,6 +1494,7 @@ function Invoke-DunePlayerResetFaction {
     }
     [void]$likes.Add("tag = 'DialogueFlags.IntroductionDone.MaasKharet'")
     [void]$likes.Add("tag = 'Contract.Tracking.FactionsKytheriaInvestigationCompleted'")
+    [void]$likes.Add("tag = ANY($fortressTags)")
     $likesJoined = ($likes -join ' OR ')
     if ($BuildOnly) {
         # Name wildcards such as %Hark% must not remove Harko POI discoveries
@@ -1499,16 +1539,18 @@ function Invoke-DunePlayerResetFaction {
 SELECT
   (SELECT COALESCE(properties->'CharacterProfileComponent'->>'m_CharacterName','account '||$AccountId::text) FROM dune.actors WHERE id=$controllerID::bigint) AS name,
   (SELECT COUNT(*) FROM dune.player_tags WHERE $charScope AND ($likesJoined)) AS tag_n,
-  (SELECT COUNT(*) FROM dune.journey_story_node WHERE $charScope AND story_node_id LIKE 'DA_FQ_ClimbTheRanks%') AS node_n,
+  (SELECT COUNT(*) FROM dune.journey_story_node WHERE $charScope AND $factionJourney) AS node_n,
+  (SELECT COUNT(*) FROM dune.items WHERE $factionContract) AS contract_n,
   $loreCountSql AS lore_n
 "@
     $cr = Invoke-DuneSqlQuery -Ip $Ip -Sql $countSql -ReadOnly $true -MaxRows 1 -TimeoutSec 30
-    $tagN = 0; $nodeN = 0; $loreN = 0; $playerName = "account $AccountId"
+    $tagN = 0; $nodeN = 0; $contractN = 0; $loreN = 0; $playerName = "account $AccountId"
     if ($cr.ok -and $cr.rows -and $cr.rows.Count -gt 0) {
         $row0 = $cr.rows[0]
         if ($row0.name) { $playerName = [string]$row0.name }
         $tagN  = [int]$row0.tag_n
         $nodeN = [int]$row0.node_n
+        $contractN = [int]$row0.contract_n
         $loreN = [int]$row0.lore_n
     }
 
@@ -1525,7 +1567,7 @@ SELECT
     [void]$sb.AppendLine([string]::Format($script:DuneFactionComponentRepSqlTpl, $controllerID, 'Harkonnen', 0))
     [void]$sb.AppendLine("SELECT dune.change_player_faction($controllerID::bigint, 3::smallint, 3::smallint, NOW()::timestamp);")
     [void]$sb.AppendLine("DELETE FROM dune.player_tags WHERE $charScope AND ($likesJoined);")
-    [void]$sb.AppendLine("UPDATE dune.journey_story_node SET complete_condition_state='false'::jsonb, reveal_condition_state='false'::jsonb, has_pending_reward=false WHERE $charScope AND story_node_id LIKE 'DA_FQ_ClimbTheRanks%';")
+    [void]$sb.AppendLine("UPDATE dune.journey_story_node SET complete_condition_state='false'::jsonb, reveal_condition_state='false'::jsonb, has_pending_reward=false WHERE $charScope AND $factionJourney;")
     if ($hasDeep) {
         [void]$sb.AppendLine("UPDATE dune.journey_story_node SET complete_condition_state='false'::jsonb, reveal_condition_state='false'::jsonb, has_pending_reward=false WHERE $charScope AND ($deepJoined);")
     }
@@ -1537,31 +1579,70 @@ SELECT
     # tracked-contract pointer if it now dangles (points at a row we just deleted).
     # Non-faction contracts (Survival/Trainer/Landsraad) are intentionally left alone.
     if ($pawnID -gt 0) {
-        [void]$sb.AppendLine("DELETE FROM dune.items WHERE template_id='ContractItem' AND inventory_id IN (SELECT id FROM dune.inventories WHERE actor_id=$pawnID::bigint AND inventory_type=29) AND (stats->'FContractItemStats'->1->'ContractName'->>'Name' LIKE 'Fac_Atre_%' OR stats->'FContractItemStats'->1->'ContractName'->>'Name' LIKE 'Fac_Hark_%');")
+        [void]$sb.AppendLine("DELETE FROM dune.items WHERE $factionContract;")
         [void]$sb.AppendLine("UPDATE dune.actors a SET properties = jsonb_set(a.properties, '{ContractsCoordinatorComponent,m_TrackedContractItemUid}', to_jsonb('!!itm#0'::text)) WHERE a.id=$pawnID::bigint AND a.properties ? 'ContractsCoordinatorComponent' AND COALESCE(a.properties->'ContractsCoordinatorComponent'->>'m_TrackedContractItemUid','!!itm#0') <> '!!itm#0' AND NOT EXISTS (SELECT 1 FROM dune.items it WHERE ('!!itm#'||it.id::text) = a.properties->'ContractsCoordinatorComponent'->>'m_TrackedContractItemUid');")
     }
     [void]$sb.AppendLine('COMMIT;')
 
     if ($BuildOnly) { return @{ ok = $true; sql = $sb.ToString() } }
 
-    $r = Invoke-DuneSqlQuery -Ip $Ip -Sql $sb.ToString() -ReadOnly $false -MaxRows 1 -TimeoutSec 120
+    $r = Invoke-DuneSqlQuery -Ip $Ip -Sql $sb.ToString() -ReadOnly $false -MaxRows 1 -TimeoutSec 120 -Bulk
     if (-not $r.ok) {
         Invoke-DuneSqlQuery -Ip $Ip -Sql 'ROLLBACK;' -ReadOnly $false -MaxRows 1 -TimeoutSec 5 | Out-Null
         return @{ ok = $false; error = "reset-faction tx: $($r.error)" }
     }
     $lorePart = if ($hasDeep) { ", cleared $loreN Dunipedia lore node(s)" } else { '' }
-    $msg = "Reset faction for '$playerName' ($fl): removed $tagN tag(s), reset $nodeN ClimbTheRanks node(s)$lorePart. Takes effect on next login."
-    return @{ ok = $true; message = $msg; faction = $fl; deep = [bool]$Deep; tags = $tagN; nodes = $nodeN; lore = $loreN }
+    $msg = "Reset faction for '$playerName' ($fl): removed $tagN tag(s), reset $nodeN faction journey node(s), and cleared $contractN contract(s)$lorePart. Takes effect on next login."
+    return @{ ok = $true; message = $msg; faction = $fl; deep = [bool]$Deep; tags = $tagN; nodes = $nodeN; contracts = $contractN; lore = $loreN }
 }
 
 function Invoke-DunePlayerApplyProgressionPreset {
-    param([string]$Ip, [long]$AccountId, [string]$PresetId)
+    param([string]$Ip, [long]$AccountId, [string]$PresetId, [switch]$IncludeContracts)
     if ($AccountId -le 0) { return @{ ok = $false; error = 'account_id is required.' } }
     if (-not $PresetId) { return @{ ok = $false; error = 'preset_id is required.' } }
     $cat = Get-DuneProgressionPresetCatalog
     $preset = $null
     foreach ($p in $cat) { if ($p.id -eq $PresetId) { $preset = $p; break } }
     if (-not $preset) { return @{ ok = $false; error = "unknown preset_id '$PresetId'." } }
+
+    $faction = switch ($PresetId) {
+        'faction_atreides_complete' { 'Atre' }
+        'faction_harkonnen_complete' { 'Hark' }
+    }
+    $contracts = @($preset.contracts | Where-Object { $_ })
+    if ($IncludeContracts) {
+        if (-not $faction) {
+            return @{ ok = $false; error = 'Include faction contracts requires a faction journey preset.' }
+        }
+        $catalog = Get-DuneTagsData
+        $factionContractPattern = "^DA_CT_Fac_${faction}_Rank[0-9]{2}(?:_|$)"
+        $contracts = @($catalog.contractTags.Keys | Where-Object {
+            $_ -match $factionContractPattern -and $_ -notmatch '_Betrayal|_Ambrose_P2_' -and
+            ($catalog.contractTags[$_] -or $catalog.contractRemoveTags[$_])
+        } | Sort-Object)
+        if (-not $contracts.Count) { return @{ ok = $false; error = 'Faction contract catalog is unavailable.' } }
+        $contracts = @($contracts + @(Get-DuneFactionFortressContracts -Faction $faction -Catalog $catalog) | Sort-Object -Unique)
+
+        # The Janus Deception in either House requires Elara's shared Polar Sink contract.
+        $contracts += 'DA_CT_PolarCap_Funnel_ElaraWaterWars'
+
+        # Ambrose has mutually exclusive outcomes. Include only the variant the character has accepted.
+        if ($faction -eq 'Atre') {
+            $ambroseSql = @"
+SELECT DISTINCT 'DA_CT_' || (i.stats->'FContractItemStats'->1->'ContractName'->>'Name') AS contract_id
+FROM dune.items i JOIN dune.inventories inv ON inv.id=i.inventory_id
+JOIN dune.player_state ps ON ps.player_pawn_id=inv.actor_id
+WHERE ps.account_id=$AccountId::bigint AND inv.inventory_type=29 AND i.template_id='ContractItem'
+  AND i.stats->'FContractItemStats'->1->'ContractName'->>'Name' IN (
+      'Fac_Atre_Rank03_08_Ambrose_P2_DidNotUsePoison', 'Fac_Atre_Rank03_09_Ambrose_P2_UsedPoison');
+"@
+            $active = Invoke-DuneSqlQuery -Ip $Ip -Sql $ambroseSql -ReadOnly $true -MaxRows 2 -TimeoutSec 10
+            if (-not $active.ok) { return @{ ok = $false; error = "Read active faction contracts: $($active.error)" } }
+            $ambrose = ConvertTo-DuneRowMaps -Result $active
+            if ($ambrose.Count -gt 1) { return @{ ok = $false; error = 'The character has conflicting Ambrose contracts.' } }
+            if ($ambrose.Count -eq 1) { $contracts += [string]$ambrose[0]['contract_id'] }
+        }
+    }
 
     $completed = 0
     $totalRecipes = 0
@@ -1601,26 +1682,27 @@ function Invoke-DunePlayerApplyProgressionPreset {
             $completed++
             continue
         }
-        $r = Invoke-DunePlayerCompleteJourneyNode -Ip $Ip -AccountId $AccountId -NodeId $node -SkipMsg
+        $r = Invoke-DunePlayerCompleteJourneyNode -Ip $Ip -AccountId $AccountId -NodeId $node -SkipMsg -PreserveFactionStanding:([bool]$faction)
         if ($r.ok) { $completed++; $totalRecipes += [int]$r.recipes }
         else { $errs += "$node : $($r.error)" }
     }
-    $contracts = @($preset.contracts | Where-Object { $_ })
+    $contractsCompleted = 0
     if ($contracts.Count -gt 0) {
-        $contractResult = Invoke-DunePlayerCompleteContracts -Ip $Ip -AccountId $AccountId -ContractIds $contracts
-        if ($contractResult.ok) { $completed += $contracts.Count }
+        $contractResult = Invoke-DunePlayerCompleteContracts -Ip $Ip -AccountId $AccountId -ContractIds $contracts -PreserveFactionStanding:([bool]$faction)
+        if ($contractResult.ok) { $contractsCompleted = $contracts.Count }
         else { $errs += "Contracts: $($contractResult.error)" }
     }
     $total = @($preset.nodes).Count + $contracts.Count
     $ok = $errs.Count -eq 0
-    $msg = "Applied preset '$PresetId' ($($preset.name)): completed $completed/$total journey node(s), granted $totalRecipes recipe(s)."
+    $msg = "Completed $completed/$(@($preset.nodes).Count) journey node(s), granted $totalRecipes recipe(s)."
+    if ($contracts.Count) { $msg += " Completed $contractsCompleted/$($contracts.Count) contract(s)." }
     if ($npeNodes -gt 0) { $msg += " Applied the complete $npeNodes-node NPE skip state." }
     if ($errs.Count -gt 0) { $msg += " Failures: $($errs -join '; ')" }
     return @{
         ok = $ok
         message = $msg
         error = $(if ($ok) { $null } else { $errs -join '; ' })
-        completed = $completed
+        completed = $completed + $contractsCompleted
         total = $total
         recipes = $totalRecipes
         npe_nodes = $npeNodes
@@ -1628,7 +1710,7 @@ function Invoke-DunePlayerApplyProgressionPreset {
 }
 
 function Invoke-DunePlayerCompleteJourneyNode {
-    param([string]$Ip, [long]$AccountId, [string]$NodeId, [switch]$SkipMsg)
+    param([string]$Ip, [long]$AccountId, [string]$NodeId, [switch]$SkipMsg, [switch]$PreserveFactionStanding)
     if ($AccountId -le 0) { return @{ ok = $false; error = 'account_id is required.' } }
     if (-not $NodeId) { return @{ ok = $false; error = 'node_id is required.' } }
     $safeNode = ConvertTo-DuneSqlString $NodeId
@@ -1672,7 +1754,7 @@ VALUES ((SELECT id FROM dune.player_state WHERE account_id = $AccountId::bigint 
     # Apply it here so EVERY completion path (Apply Quick Preset, Unlock Main Quest,
     # single Complete) grants it. See $script:DuneJourneyRewardUnblockRoots.
     $tags = @($tags + @(Get-DuneRewardUnblockTagsForJourneyNode -NodeId $NodeId) | Select-Object -Unique)
-    $bumpRes = Invoke-DuneApplyTagsWithTierBump -Ip $Ip -AccountId $AccountId -Tags $tags
+    $bumpRes = Invoke-DuneApplyTagsWithTierBump -Ip $Ip -AccountId $AccountId -Tags $tags -PreserveFactionStanding:$PreserveFactionStanding
     if (-not $bumpRes.ok) { return @{ ok = $false; error = $bumpRes.error } }
 
     # Grant any recipes this subtree awards. The recipe award (stored on the pawn
@@ -2584,8 +2666,8 @@ WHERE id = $pawnID::bigint;
 }
 
 function Invoke-DunePlayerCompleteContracts {
-    param([string]$Ip, [long]$AccountId, [string[]]$ContractIds)
-    if($env:DST_HOSTING_BACKEND -eq 'docker'){return Invoke-DuneDockerPlayerContracts -Ip $Ip -AccountId $AccountId -ContractIds $ContractIds}
+    param([string]$Ip, [long]$AccountId, [string[]]$ContractIds, [switch]$PreserveFactionStanding)
+    if($env:DST_HOSTING_BACKEND -eq 'docker'){return Invoke-DuneDockerPlayerContracts -Ip $Ip -AccountId $AccountId -ContractIds $ContractIds -PreserveFactionStanding:$PreserveFactionStanding}
     if ($AccountId -le 0) { return @{ ok = $false; error = 'account_id is required.' } }
     if (-not $ContractIds -or $ContractIds.Count -eq 0) {
         return @{ ok = $false; error = 'contract_ids[] is required.' }
@@ -2617,7 +2699,7 @@ function Invoke-DunePlayerCompleteContracts {
         }
     }
 
-    $bumpRes = Invoke-DuneApplyTagsWithTierBump -Ip $Ip -AccountId $AccountId -Tags @($allTags) -RemoveTags @($allRemove)
+    $bumpRes = Invoke-DuneApplyTagsWithTierBump -Ip $Ip -AccountId $AccountId -Tags @($allTags) -RemoveTags @($allRemove) -PreserveFactionStanding:$PreserveFactionStanding
     if (-not $bumpRes.ok) { return @{ ok = $false; error = $bumpRes.error } }
     $extra = $bumpRes.extra
 

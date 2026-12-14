@@ -72,3 +72,14 @@ class DirectorSettingsTests(unittest.TestCase):
             director_settings.deploy_before_start(self.state, self.engine)
         self.assertNotIn('directorIni', self.state)
         self.assertEqual(self.state['directorTransferOverrides'], {'IncomingCharacterTransfers': '40'})
+
+    def test_existing_installation_repairs_hagga_on_start_without_saved_transfer_rules(self):
+        self.state['worldPlan'] = {'maps': [{'map': 'Survival_1'}]}
+        self.engine.assert_owned.return_value = {'State': {'Status': 'exited'}}
+        updated = STOCK + '[ InstancingModes ]\r\nSurvival_1=Dimension\r\n'
+        self.engine.read_director_config.side_effect = [STOCK.encode(), updated.encode()]
+        director_settings.deploy_before_start(self.state, self.engine)
+        self.engine.upload_component_files.assert_called_once_with(
+            'direct', 'owned', 'director', {director_settings.CONFIG_PATH: {'data': updated}},
+        )
+        self.assertEqual(director_settings.configured(updated), director_settings.configured(STOCK))
