@@ -125,7 +125,7 @@ Register-DuneRoute -Method POST -Path '/api/commands/run/{name}' -Handler {
     $portalRole = [string]$routeParams.portalAccountRole
     $authorizedUpdate = ($portalRole -in @('owner','admin') -and $name -in @('update','update-with-tanks'))
     $dockerOwnerCommand=($env:DST_HOSTING_BACKEND -eq 'docker' -and $portalRole -eq 'owner' -and
-        $name -in @('start','stop','restart','apply-inis','update','logs-export','operator-logs-export','edit','edit-advanced'))
+        $name -in @('start','stop','restart','apply-inis','update','logs-export','operator-logs-export','edit','edit-advanced','edit-transfer-rules'))
     if ($isRemote -and ($name -notin $remoteAllowedCommands) -and -not $authorizedUpdate -and -not $dockerOwnerCommand) {
         Write-DuneError -Response $res -Status 403 -Message "Command '$name' is not available remotely."
         return
@@ -158,7 +158,17 @@ Register-DuneRoute -Method POST -Path '/api/commands/run/{name}' -Handler {
 
     try {
         if ($env:DST_HOSTING_BACKEND -eq 'docker') {
-            if($name -in @('edit','edit-advanced')){
+            if($name -eq 'edit'){
+                Write-DuneJson -Response $res -Body @{ok=$true;name=$name;mode='Docker';destination='/map?view=lifecycle'}
+                return
+            }
+            if($name -eq 'edit-advanced'){
+                $reply=Invoke-DuneDockerManager -Request @{action='director.yaml.read'}
+                if(-not $reply.ok){Write-DuneError -Response $res -Status 409 -Message $reply.error;return}
+                Write-DuneJson -Response $res -Body @{ok=$true;name=$name;mode='Docker';directorYaml=$reply.data}
+                return
+            }
+            if($name -eq 'edit-transfer-rules'){
                 $reply=Invoke-DuneDockerManager -Request @{action='director.settings.read'}
                 if(-not $reply.ok){Write-DuneError -Response $res -Status 409 -Message $reply.error;return}
                 Write-DuneJson -Response $res -Body @{ok=$true;name=$name;mode='Docker';directorSettings=$reply.data}

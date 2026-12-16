@@ -1,5 +1,11 @@
 # DST Docker changelog
 
+## [1.1.11]
+
+- Grant every available specialization keystone and apply the right reward effects, including Without Rhythm.
+- Show the Deep Desert base-backup opt-in under Allowed Maps.
+- Separate guided battlegroup controls and character transfer rules from the full Director YAML editor. Review the advertised player address and edit the Director settings in the portal or in vi.
+
 ## [1.1.10]
 
 - Restore incoming character transfers by configuring Hagga Basin's Director instancing mode.

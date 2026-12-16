@@ -6,7 +6,7 @@ export const COMMAND_CATEGORIES = [
   { id: 'vm', label: 'VM & Power', icon: 'HardDrive', description: 'VM setup, power, and memory. All-server actions also affect the battlegroup.',
     commands: ['initial-setup', 'start-vm', 'stop-vm', 'startup', 'shutdown', 'reboot', 'enable-experimental-swap'] },
   { id: 'configuration', label: 'Configuration', icon: 'Settings', description: 'Apply saved server settings or open advanced configuration tools.',
-    commands: ['apply-inis', 'edit', 'edit-advanced', 'open-director'] },
+    commands: ['apply-inis', 'edit', 'edit-advanced', 'edit-transfer-rules', 'open-director'] },
   { id: 'network', label: 'Network & Access', icon: 'Network', description: 'Connection addresses, VM credentials, and SSH keys.',
     commands: ['change-vm-ip', 'change-battlegroup-ip', 'rotate-ssh-key', 'change-password'] },
   { id: 'database', label: 'Database', icon: 'Database', description: 'Back up or import the battlegroup database.',

@@ -33,6 +33,7 @@ $script:DuneCommands = @(
     @{ Section='Battlegroup'; Key='23'; Name='update-with-tanks'; Label='Update with Tank support'; Mode='Console'; Requires='running'; Desc='Update the server and restore Tank support before restarting' }
     @{ Section='Battlegroup'; Key='6';  Name='edit';                     Mode='Console'; Requires='running'; External=$true; Desc='Edit battlegroup via utilities interface' }
     @{ Section='Battlegroup'; Key='7';  Name='edit-advanced';            Label='Edit Director';   Mode='Console'; Requires='running'; External=$true; Desc='(Advanced) Edit battlegroup YAML directly' }
+    @{ Section='Battlegroup'; Key='';   Name='edit-transfer-rules';       Label='Edit Transfer Rules'; Mode='Docker'; Requires='none'; External=$false; DockerOnly=$true; Desc='Save character transfer rules for the next battlegroup start' }
     @{ Section='Battlegroup'; Key='21'; Name='change-battlegroup-ip';    Label='Change Player IP'; Mode='Console'; Requires='running'; Desc='Change the IP that players connect to' }
     @{ Section='Battlegroup'; Key='8';  Name='enable-experimental-swap'; Mode='Console'; Requires='running'; Desc='(Experimental) Enable experimental swap memory' }
     @{ Section='Battlegroup'; Key='9';  Name='backup';                   Mode='Console'; Requires='running'; Desc="Back up the battlegroup's database" }
@@ -53,16 +54,16 @@ $script:DuneCommands = @(
 
 function Get-DuneCommandCatalogue {
     $dockerLabels=@{start='Start Battlegroup';stop='Stop Battlegroup';restart='Restart Battlegroup';
-        'apply-inis'='Apply Server Settings & Restart';edit='Edit';'edit-advanced'='Edit Director';update='Update Server';'update-with-tanks'='Update with Tank support';
-        'logs-export'='Export Battlegroup Logs';'operator-logs-export'='Export Management Logs'}
+        'apply-inis'='Apply Server Settings & Restart';edit='Edit Battlegroup';'edit-advanced'='Edit Director';update='Update Server';'update-with-tanks'='Update with Tank support';
+        'logs-export'='Export Battlegroup Logs';'operator-logs-export'='Export Management Logs';'edit-transfer-rules'='Edit Transfer Rules'}
     foreach($command in $script:DuneCommands){
         if($command.Hidden){continue}
-        if($env:DST_HOSTING_BACKEND -ne 'docker'){$command;continue}
+        if($env:DST_HOSTING_BACKEND -ne 'docker'){if(-not $command.DockerOnly){$command};continue}
         if(-not $dockerLabels.ContainsKey($command.Name)){continue}
         $copy=$command.Clone();$copy.Label=$dockerLabels[$command.Name];$copy.Mode='Docker';$copy.Requires='none'
         if($command.Name -in @('edit','edit-advanced')){
             $copy.External=$false
-            $copy.Desc=if($command.Name -eq 'edit'){'Edit persistent character transfer settings'}else{'Edit character transfer settings as Director INI'}
+            $copy.Desc=if($command.Name -eq 'edit'){'Open the guided map and memory settings'}else{'Edit the Director YAML here or download it for vi'}
         }
         $copy.Section=if($command.Name -in @('update','update-with-tanks')){'Server updates'}elseif($command.Name -like '*logs-export'){'Tools'}else{'Battlegroup'}
         $copy
@@ -87,7 +88,7 @@ function Get-DuneCommandAvailability {
         if ($State.regisPending -and $Command.Name -notin @('stop','shutdown','logs-export','operator-logs-export')) { return @{available=$false;reason='Restore the pending Tank change in Server Settings first'} }
         if ($State.swapPending -and $Command.Name -notin @('stop','shutdown','logs-export','operator-logs-export')) { return @{available=$false;reason='Retry or restore the pending Memory Swap change first'} }
         if ($State.maintenance -and $Command.Name -notin @('logs-export','operator-logs-export') -and -not ($Command.Name -eq 'update' -and $State.updateRecovery)) { return @{available=$false;reason='Server maintenance recovery is active'} }
-        if ($Command.Name -notin @('start','stop','restart','startup','shutdown','reboot','apply-inis','update','update-with-tanks','logs-export','operator-logs-export','edit','edit-advanced')) { return @{available=$false;reason='Docker adapter is not available yet'} }
+        if ($Command.Name -notin @('start','stop','restart','startup','shutdown','reboot','apply-inis','update','update-with-tanks','logs-export','operator-logs-export','edit','edit-advanced','edit-transfer-rules')) { return @{available=$false;reason='Docker adapter is not available yet'} }
         if (-not $State.prepared) { return @{available=$false;reason='Complete Docker Setup first'} }
         if ($Command.Name -in @('start','startup') -and $State.desiredState -ne 'running' -and $State.activeServices) { return @{available=$false;reason='Finish stopping the battlegroup before starting it again'} }
         if ($Command.Name -in @('start','startup') -and $State.desiredState -eq 'running') { return @{available=$false;reason='Battlegroup already running'} }
@@ -216,7 +217,7 @@ function Get-DuneCommandOrderFile {
 function Get-DuneDefaultCommandLayout {
     if($env:DST_HOSTING_BACKEND -eq 'docker'){
         $dockerSections=@(@(),@(),@())
-        $dockerSections[0]=@('start','stop','restart','apply-inis','edit','edit-advanced')
+        $dockerSections[0]=@('start','stop','restart','apply-inis','edit','edit-advanced','edit-transfer-rules')
         $dockerSections[1]=@('update','update-with-tanks')
         $dockerSections[2]=@('logs-export','operator-logs-export')
         return @{sectionNames=@('Battlegroup','Server updates','Tools');sections=$dockerSections}
@@ -227,7 +228,7 @@ function Get-DuneDefaultCommandLayout {
     }
     $sorted = @(
         $script:DuneCommands |
-            Where-Object { -not $_.Hidden } |
+            Where-Object { -not $_.Hidden -and -not $_.DockerOnly } |
             ForEach-Object {
                 $p = if ($priority.ContainsKey($_.Name)) { $priority[$_.Name] } else { 2 }
                 [pscustomobject]@{ Name = $_.Name; Priority = $p }
@@ -398,7 +399,7 @@ function Reset-DuneCommandLayout {
 function Get-DuneCommandByName {
     param([string]$Name)
     foreach ($c in $script:DuneCommands) {
-        if ($c.Name -eq $Name) { return $c }
+        if ($c.Name -eq $Name -and (-not $c.DockerOnly -or $env:DST_HOSTING_BACKEND -eq 'docker')) { return $c }
     }
     return $null
 }

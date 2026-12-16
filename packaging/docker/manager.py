@@ -1927,6 +1927,10 @@ def dispatch(request, engine=None, *, resume_running_only=False):
         if action == 'files.endpoint': return file_browser.endpoint(state, engine)
         if action == 'director.endpoint': return director_web.endpoint(state, engine)
         if action == 'director.settings.read': return director_settings.read(state, engine)
+        if action == 'director.yaml.read':
+            template = installed_template(read_template(), state)['world']
+            return director_settings.director_yaml(director_settings.read_config(state, engine), state,
+                                                   director_settings.read_stock_ini(), template)
         if action == 'regis.status': return regis_compatibility.status(state,engine)
         if action == 'regis.support': return regis_compatibility.support(state,engine)
         if action == 'memory-swap.status': return memory_swap_control.snapshot(state,engine)
@@ -1985,6 +1989,9 @@ def dispatch(request, engine=None, *, resume_running_only=False):
             return file_browser.endpoint(state, engine)
         if action == 'files.write-access': return file_browser.endpoint(state, engine)
         if action == 'director.settings.save': return director_settings.stage(state, engine, save, request)
+        if action == 'director.yaml.save':
+            template = installed_template(read_template(), state)['world']
+            return director_settings.stage_yaml(state, engine, save, request, director_settings.read_stock_ini(), template)
         if action == 'director.write-access':
             if state.get('desiredState')!='running':raise ValueError('Start the battlegroup before using Director controls.')
             return director_web.endpoint(state,engine)
@@ -2125,7 +2132,7 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             raw = self.rfile.readline(4*1024*1024+1)
             request=json.loads(raw)
-            limit=4*1024*1024 if request.get('action') in {'settings.write','settings.startup','map-settings.write'} else 256*1024 if request.get('action')=='settings.backups.delete-checked' else 65536
+            limit=4*1024*1024 if request.get('action') in {'settings.write','settings.startup','map-settings.write','director.yaml.save'} else 256*1024 if request.get('action')=='settings.backups.delete-checked' else 65536
             if len(raw)>limit: raise ValueError('Management request exceeds its limit.')
             _,uid,_=struct.unpack('3i',self.connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
             authorize_peer(uid,request.get('action'))
