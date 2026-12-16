@@ -33,6 +33,26 @@ $script:DuneDockerDirectorSettingsHandler = {
 Register-DuneRoute -Method GET -Path '/api/docker/director-settings' -Handler $script:DuneDockerDirectorSettingsHandler
 Register-DuneRoute -Method PUT -Path '/api/docker/director-settings' -Handler $script:DuneDockerDirectorSettingsHandler
 
+$script:DuneDockerDirectorYamlHandler = {
+    param($req,$res,$routeParams,$body)
+    if($env:DST_HOSTING_BACKEND -ne 'docker'){Write-DuneError -Response $res -Status 404 -Message 'Docker hosting is not enabled.';return}
+    if($routeParams.portalAccountRole -cne 'owner'){Write-DuneError -Response $res -Status 403 -Message 'Owner access required.';return}
+    $request=@{action='director.yaml.read'}
+    if($req.HttpMethod -eq 'PUT'){
+        if($body -isnot [hashtable] -or $body.yaml -isnot [string] -or $body.revision -isnot [string]){
+            Write-DuneError -Response $res -Status 400 -Message 'Review the Director YAML before saving.'
+            return
+        }
+        $request=@{action='director.yaml.save';yaml=$body.yaml;revision=$body.revision}
+    }
+    $reply=Invoke-DuneDockerManager -Request $request
+    if(-not $reply.ok){Write-DuneError -Response $res -Status 409 -Message $reply.error;return}
+    Write-DuneJson -Response $res -Body $reply.data
+}
+
+Register-DuneRoute -Method GET -Path '/api/docker/director-yaml' -Handler $script:DuneDockerDirectorYamlHandler
+Register-DuneRoute -Method PUT -Path '/api/docker/director-yaml' -Handler $script:DuneDockerDirectorYamlHandler
+
 Register-DuneRoute -Method GET -Path '/api/docker/map-settings' -Handler {
     param($req,$res,$routeParams,$body)
     if($env:DST_HOSTING_BACKEND -ne 'docker'){Write-DuneError -Response $res -Status 404 -Message 'Docker hosting is not enabled.';return}

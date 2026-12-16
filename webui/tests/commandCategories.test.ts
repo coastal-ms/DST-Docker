@@ -7,7 +7,7 @@ import type { Command } from '../src/api/types'
 describe('Command purpose categories', () => {
   it('assigns each shipped backend command to exactly one explicit category', () => {
     const source = readFileSync(resolve(process.cwd(), '..', 'app', 'server', 'lib', 'Commands.ps1'), 'utf8')
-    const catalog = [...source.matchAll(/@\{\s*Section='[^']+';\s*Key='[^']+';\s*Name='([^']+)'/g)].map(match => match[1])
+    const catalog = [...source.matchAll(/@\{\s*Section='[^']+';\s*Key='[^']*';\s*Name='([^']+)'/g)].map(match => match[1])
     const categorized = COMMAND_CATEGORIES.flatMap(category => [...category.commands])
     expect(catalog.length).toBeGreaterThan(20)
     expect([...categorized].sort()).toEqual([...catalog].sort())

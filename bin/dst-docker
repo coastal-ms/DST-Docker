@@ -230,8 +230,15 @@ case "${1:-up}" in
     [ "$task_owner_confirmation" = 'RESET OWNER' ] || { echo 'Owner reset cancelled.' >&2; exit 1; }
     compose exec -T dst pwsh -NoLogo -NoProfile -File /opt/dst/packaging/docker/owner-recovery.ps1 -Action Reset -Username "$2" -Confirmation "$task_owner_confirmation"
     ;;
+  edit-director)
+    [ "$#" -eq 1 ] || { echo 'Usage: sh bin/dst-docker edit-director' >&2; exit 1; }
+    exec python3 packaging/docker/edit_director.py "$task_root/bin/dst-docker"
+    ;;
+  director-yaml-client)
+    compose exec -T dst python3 /opt/dst/packaging/docker/manager-client.py
+    ;;
   status) compose ps ;;
   logs) compose logs --tail=80 ;;
   down) compose down ;;
-  *) echo 'Usage: sh bin/dst-docker up [--port PORT] | port PORT | http [PORT] | https HOST_IPV4 [HTTPS_PORT] | https-root OUTPUT.crt | mirror-folder [NEW_FOLDER] | owners | reset-owner OWNER_USERNAME | desktop | shortcut | url | status | logs | down' >&2; exit 1 ;;
+  *) echo 'Usage: sh bin/dst-docker up [--port PORT] | port PORT | http [PORT] | https HOST_IPV4 [HTTPS_PORT] | https-root OUTPUT.crt | mirror-folder [NEW_FOLDER] | owners | reset-owner OWNER_USERNAME | desktop | shortcut | url | edit-director | status | logs | down' >&2; exit 1 ;;
 esac

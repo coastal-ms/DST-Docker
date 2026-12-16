@@ -24,12 +24,12 @@ Describe 'Docker command catalogue and saved layout' {
     AfterEach {$env:DST_HOSTING_BACKEND=$script:savedBackend}
     It 'provides one canonical action with native labels and three flat default sections' {
         $commands=@(Get-DuneCommandCatalogue)
-        $commands.Count | Should -Be 10
+        $commands.Count | Should -Be 11
         @($commands | Where-Object {$_.Name -in @('startup','shutdown','reboot','start-vm','ssh')}).Count | Should -Be 0
         @($commands | Where-Object {$_.Mode -ne 'Docker' -or $_.Requires -ne 'none'}).Count | Should -Be 0
         $layout=Get-DuneCommandLayout
         ($layout.sectionNames -join '|') | Should -Be 'Battlegroup|Server updates|Tools'
-        ($layout.sections[0] -join '|') | Should -Be 'start|stop|restart|apply-inis|edit|edit-advanced'
+        ($layout.sections[0] -join '|') | Should -Be 'start|stop|restart|apply-inis|edit|edit-advanced|edit-transfer-rules'
         ($layout.sections[1] -join '|') | Should -Be 'update|update-with-tanks'
         ($layout.sections[2] -join '|') | Should -Be 'logs-export|operator-logs-export'
         ($layout.sections[0][0] -is [string]) | Should -BeTrue
@@ -44,7 +44,7 @@ Describe 'Docker command catalogue and saved layout' {
         $layout.sections[1] | Should -Contain 'stop'
         $layout.sections[2] | Should -Contain 'restart'
         $all=@($layout.sections | ForEach-Object {$_})
-        $all.Count | Should -Be 10
+        $all.Count | Should -Be 11
         $layout.sections[0] | Should -Contain 'edit'
         $layout.sections[0] | Should -Contain 'edit-advanced'
         $all | Should -Not -Contain 'ssh'
@@ -90,19 +90,19 @@ Describe 'Docker command account boundary' {
         $env:DST_HOSTING_BACKEND='docker'
         Mock Test-DuneLocalOnlyRequest { $true }
         Mock Get-DuneCurrentState { throw 'State must not be read before authorization' }
-        Mock Write-DuneError { param($Response,$Status,$Message); $script:commandStatus=$Status }
+        Mock Write-DuneError { param($Response,$Status,$Message); $script:commandStatus=$Status; $script:commandError=$Message }
         $script:commandStatus=0
     }
     AfterEach { $env:DST_HOSTING_BACKEND=$script:savedBackend }
     It 'denies localhost Admin <name> before inspecting or changing server state' -ForEach @(
-        @{name='stop'},@{name='logs-export'},@{name='operator-logs-export'},@{name='edit'},@{name='edit-advanced'}
+        @{name='stop'},@{name='logs-export'},@{name='operator-logs-export'},@{name='edit'},@{name='edit-advanced'},@{name='edit-transfer-rules'}
     ) {
         & $script:runCommandHandler $null $null @{name=$name;portalAccountRole='admin'} @{}
         $script:commandStatus | Should -Be 403
         Should -Invoke Get-DuneCurrentState -Times 0 -Exactly
     }
     It 'retains allowed <role> <name> commands through normal availability checks' -ForEach @(
-        @{role='owner';name='stop'},@{role='owner';name='logs-export'},@{role='owner';name='operator-logs-export'},@{role='owner';name='edit'},@{role='owner';name='edit-advanced'},
+        @{role='owner';name='stop'},@{role='owner';name='logs-export'},@{role='owner';name='operator-logs-export'},@{role='owner';name='edit'},@{role='owner';name='edit-advanced'},@{role='owner';name='edit-transfer-rules'},
         @{role='admin';name='start'},@{role='admin';name='restart'},@{role='admin';name='apply-inis'},@{role='admin';name='update'}
     ) {
         Mock Get-DuneCurrentState { @{} }
@@ -110,6 +110,27 @@ Describe 'Docker command account boundary' {
         & $script:runCommandHandler $null $null @{name=$name;portalAccountRole=$role} @{}
         $script:commandStatus | Should -Be 409
         Should -Invoke Get-DuneCurrentState -Times 1 -Exactly
+    }
+    It 'opens the guided map controls without contacting the Director manager' {
+        Mock Get-DuneCurrentState { @{} }
+        Mock Get-DuneCommandAvailability { @{available=$true} }
+        Mock Write-DuneJson {}
+        & $script:runCommandHandler $null @{} @{name='edit';portalAccountRole='owner'} @{}
+        $script:commandStatus | Should -Be 0 -Because $script:commandError
+        Should -Invoke Write-DuneJson -Times 1 -Exactly -ParameterFilter { $Body.destination -eq '/map?view=lifecycle' }
+    }
+    It 'opens a dedicated manager action for <name>' -ForEach @(
+        @{name='edit-advanced';action='director.yaml.read';property='directorYaml'},
+        @{name='edit-transfer-rules';action='director.settings.read';property='directorSettings'}
+    ) {
+        Mock Get-DuneCurrentState { @{} }
+        Mock Get-DuneCommandAvailability { @{available=$true} }
+        Mock Write-DuneJson {}
+        function Invoke-DuneDockerManager { param($Request) }
+        Mock Invoke-DuneDockerManager { param($Request); @{ok=$true;data=$Request.action} }
+        & $script:runCommandHandler $null @{} @{name=$name;portalAccountRole='owner'} @{}
+        $script:commandStatus | Should -Be 0 -Because $script:commandError
+        Should -Invoke Write-DuneJson -Times 1 -Exactly -ParameterFilter { $Body[$property] -eq $action }
     }
     It 'preserves Windows host-local command authorization' {
         $env:DST_HOSTING_BACKEND=''

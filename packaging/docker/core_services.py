@@ -4,6 +4,9 @@ import re
 import memory_swap
 
 
+DATACENTER_ID = 'dune-testing'
+
+
 def component_wrapper(command, setup=''):
     # Funcom's small .NET images include the trust bundle but omit
     # update-ca-certificates. Extend the bundle for this process only.
@@ -36,7 +39,7 @@ def service_specs(plan,template,credentials):
         'FuncomLiveServices__RmqTlsEnabled':'true',
         'RMQ_HTTP_TOKEN_AUTH_SECRET':credentials['rmqSecret'],
         'fls-apikey':credentials['apiKey'],
-        'HOST_DATACENTER_ID':'dune-testing','HOST_DATACENTER_IP_ADDRESS':plan['profile']['address'],
+        'HOST_DATACENTER_ID':DATACENTER_ID,'HOST_DATACENTER_IP_ADDRESS':plan['profile']['address'],
         'KUBERNETES_SERVICE_HOST':scaler['hostname'] if scaler else '127.0.0.1',
         'KUBERNETES_SERVICE_PORT':'8443' if scaler else '9','KUBERNETES_SERVICE_PORT_HTTPS':'8443' if scaler else '9',
         'DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE':'false',

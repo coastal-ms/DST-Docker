@@ -22,6 +22,7 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { DockerDirectorSettings, type DirectorSettings } from './commands/DockerDirectorSettings'
+import { DockerDirectorYaml, type DirectorYaml } from './commands/DockerDirectorYaml'
 import { DockerHostControls } from './commands/DockerHostControls'
 import { DockerUpdateProgress } from './commands/DockerUpdateProgress'
 import { PageHeader } from '../components/PageHeader'
@@ -49,6 +50,8 @@ type LaunchResult = {
   started: string
   operationId?: string
   directorSettings?: DirectorSettings
+  directorYaml?: DirectorYaml
+  destination?: string
 }
 
 type SectionIndex = 0 | 1 | 2
@@ -383,7 +386,8 @@ export function Commands() {
   const { forceRefresh } = useStatus()
   const cmdsState = useApi<CommandsResponse>('/api/commands', { intervalMs: 30_000 })
 
-  const [directorEditor, setDirectorEditor] = useState<{ settings: DirectorSettings; advanced: boolean } | null>(null)
+  const [transferEditor, setTransferEditor] = useState<DirectorSettings | null>(null)
+  const [directorEditor, setDirectorEditor] = useState<DirectorYaml | null>(null)
   const [running, setRunning] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null)
   const serverOperation = cmdsState.data?.state.operation
@@ -434,8 +438,16 @@ export function Commands() {
       const r = await withOnlinePlayerGuard(force =>
         api<LaunchResult>(`/api/commands/run/${encodeURIComponent(c.name)}${force ? '?force=true' : ''}`, { method: 'POST' }),
       )
+      if (docker && r.destination === '/map?view=lifecycle') {
+        navigate(r.destination)
+        return
+      }
+      if (docker && r.directorYaml) {
+        setDirectorEditor(r.directorYaml)
+        return
+      }
       if (docker && r.directorSettings) {
-        setDirectorEditor({ settings: r.directorSettings, advanced: c.name === 'edit-advanced' })
+        setTransferEditor(r.directorSettings)
         return
       }
       if (r.mode === 'Docker' && r.operationId) {
@@ -700,8 +712,8 @@ export function Commands() {
       />
 
       {docker && !updatesOnly && <DockerHostControls />}
-      {directorEditor && <DockerDirectorSettings initial={directorEditor.settings} advanced={directorEditor.advanced}
-        onClose={() => setDirectorEditor(null)} />}
+      {directorEditor && <DockerDirectorYaml initial={directorEditor} onClose={() => setDirectorEditor(null)} />}
+      {transferEditor && <DockerDirectorSettings initial={transferEditor} onClose={() => setTransferEditor(null)} />}
 
       {toast && (
         <div className={`card p-3 mb-4 text-sm flex items-center gap-2 ${
