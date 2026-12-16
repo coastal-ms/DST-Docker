@@ -8,6 +8,17 @@ import assets
 
 
 class AssetStagingTests(unittest.TestCase):
+    def test_public_build_ignores_the_nonpublic_branches(self):
+        output = "\n".join([
+            '"4754530"', '{', '\t"depots"', '\t{', '\t\t"branches"', '\t\t{',
+            '\t\t\t"staging"', '\t\t\t{', '\t\t\t\t"buildid" "123"', '\t\t\t}',
+            '\t\t\t"public"', '\t\t\t{', '\t\t\t\t"buildid" "122"', '\t\t\t}',
+            '\t\t}', '\t}', '}',
+        ])
+        self.assertEqual(assets.public_build(output), '122')
+        with self.assertRaises(ValueError):
+            assets.public_build(output.replace('"public"', '"beta"'))
+
     def test_0x6_cleans_only_the_download_manifest_then_retries_the_same_command(self):
         for code in (0, 8):
             with self.subTest(exit_code=code), tempfile.TemporaryDirectory() as folder:

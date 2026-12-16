@@ -5,7 +5,20 @@ import re
 from urllib.parse import quote
 
 
-def create(state,engine,control):
+def resolve_image(engine, own=None):
+    if own is None:
+        own = engine.inspect(os.environ['HOSTNAME'])
+    image = engine.request('GET', '/images/' + quote(own['Image'], safe='') + '/json', expected=(200,404))
+    if image:
+        return image['Id']
+    # Docker can remove the old image reference while its manager still runs.
+    fallback = engine.request('GET', '/images/dst-docker-manager%3Alocal/json', expected=(200,404))
+    if not fallback or (fallback.get('Config', {}).get('Labels') or {}).get('io.dst.settings-helper') != '1':
+        raise ValueError('The Docker Settings helper image is unavailable. Reinstall DST Docker before updating the battlegroup.')
+    return fallback['Id']
+
+
+def create(state,engine,control,image=None):
     project=state['id']
     if not re.fullmatch(r'[a-f0-9]{32}',project):raise ValueError('Invalid settings world.')
     control_labels=engine.request('GET','/volumes/'+quote(control,safe='')).get('Labels') or {}
@@ -25,7 +38,7 @@ def create(state,engine,control):
     if directory.is_symlink():raise ValueError('The settings control directory is unsupported.')
     directory.mkdir(mode=0o770,exist_ok=True)
     os.chown(directory,-1,10001);directory.chmod(0o770)
-    image=engine.inspect(os.environ['HOSTNAME'])['Image']
+    image = image or resolve_image(engine)
     spec={'Image':image,'User':'1000:10001',
           'Entrypoint':['python3','-B','/opt/dst-manager/settings_service.py'],
           'Labels':{'io.dst.managed':'true','io.dst.project':project,'io.dst.component':'settings'},

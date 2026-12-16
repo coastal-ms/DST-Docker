@@ -104,7 +104,7 @@ export type Command = {
 // grow and shrink as the user drags commands between them.
 export type CommandsResponse = {
   state: {
-    operation?: { id: string; action: string; phase: string; message?: string; error?: string }
+    operation?: { id: string; action: string; phase: string; requestId?: string; message?: string; error?: string }
     vmExists: boolean
     vmRunning: boolean
     bgState: BgState

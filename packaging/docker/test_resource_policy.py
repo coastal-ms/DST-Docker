@@ -47,6 +47,32 @@ class ResourcePolicyTests(unittest.TestCase):
         self.assertEqual(result['maps'][0]['memoryGiB'],4)
         self.assertEqual(state['resourcePolicy']['memoryGiB'],38)
 
+    def test_automatic_budget_tracks_capacity_without_pinning_per_map_saves(self):
+        state = world()
+        state['memoryBalancingEnabled'] = True
+        state['resourcePolicy'] = {'memoryGiB': 38}
+        request = {**change(), 'memoryGiB': None}
+        with patch.object(policy, 'host_capacity', return_value=self.host), patch.object(manager, 'save'):
+            result = manager.set_resources(state, self.engine, request)
+        self.assertNotIn('resourcePolicy', state)
+        self.assertEqual(result['memoryGiB'], 30)
+        self.assertIsNone(result['configuredMemoryGiB'])
+        with patch.object(policy, 'host_capacity', return_value={**self.host, 'memoryBytes': 40*GIB}):
+            self.assertEqual(policy.snapshot(state, self.engine)['memoryGiB'], 38)
+
+    def test_dynamic_budget_can_exceed_current_assignment_and_uses_runtime_admission(self):
+        state = world()
+        state['memoryBalancingEnabled'] = True
+        state['mapTargets'] = {'game-2':'running','game-3':'running'}
+        request = {**change(), 'memoryGiB': 38}
+        request['maps'][1]['memoryGiB'] = 18
+        self.assertEqual(policy.validate_change(state, request, self.host), request)
+        state['resourcePolicy'] = {'memoryGiB': 38}
+        with patch.object(policy, 'host_capacity', return_value=self.host):
+            result = policy.snapshot(state, self.engine)
+        self.assertEqual(result['configuredMemoryGiB'], 38)
+        self.assertEqual(result['memoryGiB'], 30)
+
     def test_host_capacity_respects_container_memory_and_cpu_ceilings(self):
         def read(path):
             if str(path)=='/proc/meminfo':return 'MemTotal: 33554432 kB\nMemAvailable: 25165824 kB\n'

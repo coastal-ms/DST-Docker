@@ -50,7 +50,8 @@ def snapshot(state, engine, operation_id=None, include_output=False, assets=Path
     phase = run['phase']
     running = is_update and current.get('phase') == 'running'
     status = 'running' if running else 'completed' if phase == 'completed' else 'failed'
-    error = run.get('error') or (current.get('error') if is_update else None)
+    error = ((run.get('recoveryError') if phase == 'recovery-required' else None)
+             or run.get('error') or (current.get('error') if is_update else None))
     reply = {'available': True, 'operationId': run['id'], 'build': run.get('build'),
              'phase': phase, 'label': PHASES.get(phase, 'Updating server'), 'status': status,
              'running': running, 'startedAt': run.get('startedAt'), 'finishedAt': run.get('finishedAt'),

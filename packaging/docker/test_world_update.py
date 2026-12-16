@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import world_update
 from world_template import add_map_updates, installed_template, preserve_retail_partition_ids
 
@@ -109,7 +109,7 @@ class TransactionTests(unittest.TestCase):
         rt=self.rt
         def snapshot(state,engine):return {'services':[{'component':name,'state':'running' if rt.running else 'exited','players':rt.players} for name in state['services']]}
         def stop(state,engine):rt.running=False;rt.gateway=False;state['desiredState']='stopped'
-        def start(state,engine,publish_gateway=True):
+        def start(state,engine,publish_gateway=True,*,staged=False):
             rt.running=True;rt.gateway=publish_gateway;state['desiredState']='running'
             if publish_gateway and rt.fault=='publish':rt.fault=None;rt.data['new-progress']=True;raise ValueError('Gateway repair needed')
         def restore(state,engine,identifier,confirmation,keep_maintenance=False):
@@ -117,6 +117,9 @@ class TransactionTests(unittest.TestCase):
             if rt.fault=='restore':raise ValueError('Restore needs review')
             rt.data=copy.deepcopy(rt.backup);rt.schema='old'
         host=types.SimpleNamespace(CONFIG=self.root/'config',save=lambda state:None,public_state=snapshot,stop_services=stop,start_services=start,restore_backup=restore)
+        host.check_update_start_capacity=lambda *args:None
+        host.prepare_settings_service=lambda *args:None
+        host.publish_prepared_gateway=start
         host.atomic=lambda path,data,*args:setattr(rt,'maintenance',json.loads(data)['active'])
         engine=types.SimpleNamespace(read_director_config=lambda *args:b'[ Example ]\nMinServers=1\n')
         outer=self
@@ -152,6 +155,14 @@ class TransactionTests(unittest.TestCase):
         for item in reversed(self.patches):item.stop()
         self.temp.cleanup()
 
+    def test_restart_preflight_failure_keeps_the_running_world_online(self):
+        self.controller.m.check_update_start_capacity = Mock(side_effect=ValueError('Insufficient startup memory'))
+        with self.assertRaisesRegex(ValueError, 'Insufficient startup memory'):
+            self.controller.apply('121')
+        self.assertTrue(self.rt.running)
+        self.assertFalse(self.rt.maintenance)
+        self.assertEqual(self.s['updateRun']['phase'], 'failed-preflight')
+
     def test_success_commits_before_publication_and_keeps_player_data(self):
         result=self.controller.apply('121')
         self.assertTrue(result['updated']);self.assertEqual(self.s['updateRun']['phase'],'completed')
@@ -169,6 +180,20 @@ class TransactionTests(unittest.TestCase):
         self.rt.fault='restore'
         with self.assertRaisesRegex(ValueError,'recovery needs review'):self.controller.apply('121')
         self.assertEqual(self.s['updateRun']['phase'],'recovery-required');self.assertFalse(self.rt.running);self.assertTrue(self.rt.maintenance)
+
+    def test_recovery_does_not_restore_the_same_verified_backup_twice(self):
+        self.rt.fault='restore'
+        with self.assertRaisesRegex(ValueError,'recovery needs review'):
+            self.controller.apply('121')
+        self.rt.fault=None
+        self.rt.data=copy.deepcopy(self.rt.backup)
+        self.rt.schema='old'
+        self.s['restore']={'keepMaintenance':True,'backupId':'fresh','phase':'completed','report':{'ok':True}}
+        count=self.rt.restores
+        self.controller.recover()
+        self.assertEqual(self.rt.restores,count)
+        self.assertTrue(self.rt.running)
+        self.assertEqual(self.s['updateRun']['phase'],'rolled-back')
 
     def test_unknown_occupancy_aborts_before_stopping_or_touching_the_world(self):
         self.rt.players=None

@@ -53,6 +53,15 @@ class UpdateProgressTests(unittest.TestCase):
             text,truncated=progress.file_tail(p)
             self.assertTrue(truncated);self.assertEqual(text,'Latest output\n')
 
+    def test_recovery_required_surfaces_the_recovery_blocker(self):
+        s=self.state()
+        s['updateRun'].update(phase='recovery-required',error='Docker operation failed (404).',
+                              recoveryError='Starting the maps requires 16 GiB available.')
+        s['operation']['phase']='failed'
+        row=progress.snapshot(s,Mock())
+        self.assertEqual(row['label'],'Recovery needed')
+        self.assertEqual(row['error'],'Starting the maps requires 16 GiB available.')
+
     def test_a_missing_retained_job_is_reported_without_failing_other_details(self):
         s=self.state();s['updateRun']['migrationJob']='missing'
         engine=Mock();engine.iter_logs.side_effect=ValueError('foreign or deleted')

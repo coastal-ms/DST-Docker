@@ -51,6 +51,7 @@ STATE = Path('/projects')
 CONFIG = Path('/app-config/DuneServer')
 SOCKET = Path('/control/manager.sock')
 LOCK = threading.Lock()
+STEAM_PROBE_LOCK = threading.Lock()
 WARM_LOCK = threading.Lock()
 WARM_WAKE = threading.Event()
 BACKUP_WORKER = None
@@ -176,8 +177,10 @@ def public_state(state, engine, *, observe=True):
         if entry.get('id'):
             observed=engine.assert_owned(entry['id'],state['id'],component)
             row.update(name=observed.get('Name',component).lstrip('/'),state=observed['State']['Status'],exitCode=observed['State'].get('ExitCode'))
-            if observed['State'].get('StartedAt'):
-                row['startedAt']=datetime.fromisoformat(observed['State']['StartedAt'].replace('Z','+00:00')).timestamp()
+            started_at = observed['State'].get('StartedAt')
+            # Docker reports a year-one timestamp before a container has ever started.
+            if started_at and not started_at.startswith('0001-'):
+                row['startedAt'] = datetime.fromisoformat(started_at.replace('Z', '+00:00')).timestamp()
         services.append(row)
     director=state.get('services',{}).get('director')
     if director and any(row['component'].startswith('game-') and row.get('state')=='running' for row in services):
@@ -876,7 +879,80 @@ def prepare_director_login(state,engine):
     engine.upload_component_files(director,state['id'],'director',director_login_files(secret))
 
 
-def start_services(state,engine,publish_gateway=True):
+def startup_map_limits(state, plan):
+    limits = {}
+    for row in plan['maps']:
+        if state.get('mapModes', {}).get(row['map']) == 'disabled':
+            continue
+        for index, partition in enumerate(row['partitions']):
+            default = 'running' if index < row['initialReplicas'] else 'stopped'
+            if state.get('mapTargets', {}).get(f'game-{partition}', default) == 'running':
+                limits[partition] = row['memoryBytes']
+    return limits
+
+
+def map_start_fits(state, size, capacity):
+    reserve = resource_policy.SERVICE_RESERVE
+    policy = state.get('memorySwap') or {}
+    swap = min(policy['perServerGiB'] * resource_policy.GIB, capacity.get('swapFreeBytes', 0), reserve) if policy.get('enabled') else 0
+    available = capacity['availableBytes']
+    return available >= reserve and available - reserve + swap >= size
+
+
+def require_map_start_capacity(state, size):
+    capacity = resource_policy.host_capacity()
+    if not map_start_fits(state, size, capacity):
+        raise ValueError(f"This start needs a {size/resource_policy.GIB:.1f} GiB map budget and 2 GiB of physical host headroom; "
+                         f"{capacity['availableBytes']/resource_policy.GIB:.1f} GiB RAM is available. Configured free swap can cover up to 2 GiB of the map budget.")
+
+
+def check_update_start_capacity(state, engine, plan):
+    limits = [*startup_map_limits(state, plan).values(),
+              *startup_map_limits(state, state['worldPlan']).values()]
+    if not limits:
+        return
+    capacity = resource_policy.host_capacity()
+    for name, entry in state['services'].items():
+        if name.startswith('game-') and engine.assert_owned(entry['id'], state['id'], name)['State']['Status'] == 'running':
+            capacity['availableBytes'] += engine.component_memory_usage(entry['id'], state['id'], name)
+    capacity['availableBytes'] = min(capacity['availableBytes'], capacity['memoryBytes'])
+    largest = max(limits)
+    if not map_start_fits(state, largest, capacity):
+        raise ValueError('The selected maps do not have enough startup memory after releasing the current games. The running battlegroup was preserved.')
+
+
+def wait_for_update_queues(state, engine):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        queues = public_state(state, engine, observe=False)['connectionServices']
+        if len(queues) != 2 or any(row['health'] == 'unhealthy' or row['state'] in {'exited','dead'} for row in queues):
+            raise ValueError('A required message queue failed to start.')
+        if all(row['health'] == 'healthy' for row in queues):
+            return
+        time.sleep(2)
+    raise ValueError('The message queues did not become healthy within one minute.')
+
+
+def wait_for_maintenance_map(state, engine, partition):
+    name = f'game-{partition}'
+    deadline = time.monotonic() + 360
+    while time.monotonic() < deadline:
+        if resource_policy.host_capacity()['availableBytes'] < resource_policy.SERVICE_RESERVE:
+            raise ValueError('Host memory dropped below 2 GiB while starting a map.')
+        status = public_state(state, engine, observe=False)
+        if status['database']['health'] != 'healthy' or any(
+                row['health'] == 'unhealthy' for row in status['connectionServices']):
+            raise ValueError('The database or a message queue became unhealthy while starting maps.')
+        services = {row['component']: row for row in status['services']}
+        if any(services[component]['state'] != 'running' for component in (name, 'director', 'text-router')):
+            raise ValueError(f'{name} or a required game service exited during startup.')
+        if services[name].get('gameReady') is True:
+            return
+        time.sleep(3)
+    raise ValueError(f'{name} did not report ready within six minutes.')
+
+
+def start_services(state,engine,publish_gateway=True,*,staged=False):
     if state.get('pendingSwapChange'):raise ValueError('Retry or restore the pending Memory Swap change before starting maps.')
     regis_compatibility.assert_prepared_images(state,engine)
     if state.get('pendingResourceChange'):raise ValueError('Finish the pending resource allocation before starting the world.')
@@ -889,24 +965,17 @@ def start_services(state,engine,publish_gateway=True):
     if state.get('pendingAddressChange'):raise ValueError('Finish the network configuration update before starting the world.')
     if not state.get('services') or any(entry['phase']!='prepared' for entry in state['services'].values()):
         raise ValueError('Prepare all game services before starting the world.')
-    needed=0
-    initial={partition for item in state['worldPlan']['maps'] for partition in item['partitions'][:item['initialReplicas']]}
-    selected={int(name.removeprefix('game-')) for name in state['services'] if name.startswith('game-')
-              and state.get('mapTargets',{}).get(name,'running' if int(name.removeprefix('game-')) in initial else 'stopped')=='running'}
-    disabled={p for row in state['worldPlan']['maps'] if state.get('mapModes',{}).get(row['map'])=='disabled' for p in row['partitions']}
-    selected-=disabled
-    resource_policy.admit(state,engine,selected)
-    for component,entry in state['services'].items():
-        if component.startswith('game-') and int(component.removeprefix('game-')) not in selected:continue
-        observed=engine.assert_owned(entry['id'],state['id'],component)
-        if component.startswith('game-') and observed['State']['Status']!='running':
-            partition=int(component.removeprefix('game-'))
-            game=next(row for row in state['worldPlan']['games'] if row['partition']==partition)
-            needed+=next(row['memoryBytes'] for row in state['worldPlan']['maps'] if row['map']==game['map'])
-    if needed:
-        counters={line.split(':',1)[0]:line.split(':',1)[1].strip().split()[0] for line in Path('/proc/meminfo').read_text().splitlines()}
-        available=int(counters['MemAvailable'])*1024
-        if available<needed+2*1024**3:
+    limits = startup_map_limits(state, state['worldPlan'])
+    selected = {partition for partition in limits if f'game-{partition}' in state['services']}
+    stopped = {partition for partition in selected
+               if engine.assert_owned(state['services'][f'game-{partition}']['id'],state['id'],f'game-{partition}')['State']['Status'] != 'running'}
+    staged = staged or (state.get('memoryBalancingEnabled', False) and len(stopped) > 1)
+    if not staged:
+        resource_policy.admit(state, engine, selected)
+    needed = sum(limits[partition] for partition in stopped)
+    if needed and not staged:
+        available = resource_policy.host_capacity()['availableBytes']
+        if available < needed + resource_policy.SERVICE_RESERVE:
             raise ValueError(f'Starting these maps needs {needed/1024**3:.1f} GiB plus 2 GiB host headroom; {available/1024**3:.1f} GiB is available.')
     director_settings.deploy_before_start(state,engine)
     # A host reboot stops the infrastructure too. Start the existing migrated
@@ -916,22 +985,53 @@ def start_services(state,engine,publish_gateway=True):
     ensure_database_ready(state,engine)
     state['desiredState']='running';save(state)
     prepare_connections(state,engine)
+    if staged:
+        wait_for_update_queues(state, engine)
     if state.get('scaler',{}).get('phase')=='prepared':engine.lifecycle(state['scaler']['id'],state['id'],'start')
-    for component in ['text-router','director']+(['gateway'] if publish_gateway else [])+['game-'+str(partition) for partition in sorted(selected)]:
-        if component.startswith('game-') and state.get('resourcePolicy'):
-            game=next(row for row in state['worldPlan']['games'] if row['partition']==int(component[5:]))
+    for component in ['text-router','director']+(['gateway'] if publish_gateway and not staged else []):
+        engine.lifecycle(state['services'][component]['id'],state['id'],'start')
+    order = sorted(selected, key=lambda partition: (-limits[partition], partition)) if staged else sorted(selected)
+    for partition in order:
+        component = f'game-{partition}'
+        if staged and partition not in stopped:
+            continue
+        if staged:
+            resource_policy.admit(state, engine, [partition])
+            size = limits[partition]
+            deadline = time.monotonic() + 45
+            while True:
+                capacity = resource_policy.host_capacity()
+                if map_start_fits(state, size, capacity):
+                    break
+                if time.monotonic() >= deadline:
+                    raise ValueError(f'{component} could not start with its {size/1024**3:.1f} GiB limit and 2 GiB host headroom.')
+                time.sleep(3)
+        if state.get('mapCpuOverrides'):
+            game=next(row for row in state['worldPlan']['games'] if row['partition']==partition)
             engine.set_component_cpu(state['services'][component]['id'],state['id'],component,state.get('mapCpuOverrides',{}).get(game['map']))
         engine.lifecycle(state['services'][component]['id'],state['id'],'start')
+        if staged:
+            wait_for_maintenance_map(state, engine, partition)
     prepare_map_observers(state,engine)
     prepare_file_browser(state,engine)
     prepare_settings_service(state,engine)
+    if staged and publish_gateway:
+        publish_prepared_gateway(state, engine)
     return public_state(state,engine)
+
+
+def publish_prepared_gateway(state, engine):
+    gateway = state['services']['gateway']
+    if gateway['phase'] != 'prepared':
+        raise ValueError('The gateway is not prepared for publication.')
+    engine.assert_owned(gateway['id'], state['id'], 'gateway')
+    engine.lifecycle(gateway['id'], state['id'], 'start')
 
 
 def prepare_settings_service(state,engine):
     own=engine.inspect(os.environ['HOSTNAME'])
     control=next(mount['Name'] for mount in own['Mounts'] if mount.get('Destination')=='/map-control' and mount.get('Type')=='volume')
-    image=own['Image']
+    image=settings_adapter.resolve_image(engine,own)
     entry=state.get('settingsService')
     if entry:
         previous=engine.assert_owned(entry['id'],state['id'],'settings')
@@ -940,7 +1040,7 @@ def prepare_settings_service(state,engine):
             engine.request('POST','/containers/'+entry['id']+'/rename?name=dst-'+state['id']+'-settings-previous-'+secrets.token_hex(4))
             state.pop('settingsService');save(state);entry=None
     if not entry:
-        entry={'id':settings_adapter.create(state,engine,control)}
+        entry={'id':settings_adapter.create(state,engine,control,image)}
         state['settingsService']=entry;save(state)
     engine.lifecycle(entry['id'],state['id'],'start')
 
@@ -977,7 +1077,7 @@ def settings_request(state,engine,payload):
     # world's isolated file helper may start; never any game or database service.
     entry=state.get('settingsService')
     observed=engine.assert_owned(entry['id'],state['id'],'settings') if entry else None
-    if not observed or observed['State']['Status']!='running' or observed.get('Image')!=engine.inspect(os.environ['HOSTNAME'])['Image']:
+    if not observed or observed['State']['Status']!='running' or observed.get('Image')!=settings_adapter.resolve_image(engine):
         prepare_settings_service(state,engine)
     deadline=time.monotonic()+5
     while True:
@@ -1092,11 +1192,7 @@ def control_map(state,engine,partition,running,force=False,automatic=False):
         if entry and entry.get('phase')!='prepared':raise ValueError('This map has an interrupted preparation to review.')
         budget=next(row['memoryBytes'] for row in plan['maps'] if row['map']==game['map'])
         resource_policy.admit(state,engine,[partition])
-        counters={line.split(':',1)[0]:int(line.split(':',1)[1].strip().split()[0])*1024 for line in Path('/proc/meminfo').read_text().splitlines() if ':' in line and line.split(':',1)[1].strip().split()[0].isdigit()}
-        # Existing map limits are ceilings, not committed reservations.
-        # MemAvailable already accounts for their current resident usage.
-        if counters['MemAvailable']<budget+2*1024**3:
-            raise ValueError(f"This start needs {budget/1024**3:.1f} GiB plus 2 GiB host headroom; {counters['MemAvailable']/1024**3:.1f} GiB is available. Stop an unused map or review the host allocation.")
+        require_map_start_capacity(state, budget)
         if not entry:
             template=read_template();credentials=read_credentials(state)
             bridge=engine.request('GET','/networks/'+plan['network'])['IPAM']['Config'][0]['Gateway']
@@ -1107,7 +1203,7 @@ def control_map(state,engine,partition,running,force=False,automatic=False):
             entry.update(id=identifier,phase='configuring');save(state)
             engine.upload_component_files(identifier,state['id'],component,files)
             entry['phase']='prepared';save(state)
-        if state.get('resourcePolicy'):
+        if state.get('mapCpuOverrides'):
             engine.set_component_cpu(entry['id'],state['id'],component,state.get('mapCpuOverrides',{}).get(game['map']))
         engine.lifecycle(entry['id'],state['id'],'start')
         state.setdefault('mapTargets',{})[component]='running';save(state)
@@ -1171,7 +1267,10 @@ def set_resources(state,engine,request):
         if state.get('memorySwap'):engine.set_component_memory(identifier,state['id'],component,int(allocation['memoryGiB']*1024**3),state['memorySwap'])
         else:engine.set_component_memory(identifier,state['id'],component,int(allocation['memoryGiB']*1024**3))
         engine.set_component_cpu(identifier,state['id'],component,allocation['cpus'])
-    state['resourcePolicy']={'memoryGiB':change['memoryGiB']}
+    if change['memoryGiB'] is None:
+        state.pop('resourcePolicy', None)
+    else:
+        state['resourcePolicy'] = {'memoryGiB': change['memoryGiB']}
     state['mapMemoryOverrides']={item['map']:int(item['memoryGiB']*1024**3) for item in change['maps']}
     state['mapCpuOverrides']={item['map']:item['cpus'] for item in change['maps']}
     for row in state.get('worldPlan',{}).get('maps',[]):row['memoryBytes']=state['mapMemoryOverrides'][row['map']]
@@ -1233,12 +1332,18 @@ def request_scale(state,engine,name,patch):
     for index,partition in enumerate(map_info['partitions']):
         if partition not in partitions and pins.get('game-'+str(partition),index<map_info['initialReplicas']):
             raise ValueError('The selected map has an explicit warm floor.')
-    observed=public_state(state,engine)
-    for partition in set(old)-set(partitions):
-        component='game-'+str(partition)
-        service=next((row for row in observed['services'] if row['component']==component),{})
-        if service.get('state')=='running' and service.get('players')!=0:
-            raise ValueError('The map is occupied or its occupancy is unknown.')
+    if set(old) < set(partitions):
+        starting = set(partitions) - set(old)
+        resource_policy.admit(state, engine, starting)
+        require_map_start_capacity(state, map_info['memoryBytes'])
+    stopping = set(old) - set(partitions)
+    if stopping:
+        observed = public_state(state, engine)
+        for partition in stopping:
+            component = 'game-'+str(partition)
+            service = next((row for row in observed['services'] if row['component']==component), {})
+            if service.get('state')=='running' and service.get('players')!=0:
+                raise ValueError('The map is occupied or its occupancy is unknown.')
     previous={component:state.get('mapTargets',{}).get(component) for component in ['game-'+str(value) for value in map_info['partitions']]}
     for partition in map_info['partitions']:state.setdefault('mapTargets',{})['game-'+str(partition)]='running' if partition in partitions else 'stopped'
     state['scaleRevision']=state.get('scaleRevision',0)+1
@@ -1873,6 +1978,13 @@ def run_operation(state,engine,request):
 def dispatch(request, engine=None, *, resume_running_only=False):
     engine = engine or Engine()
     action = request.get('action')
+    if action == 'assets.public-build':
+        if not STEAM_PROBE_LOCK.acquire(blocking=False):
+            raise OperationBusyError('A direct Steam build check is already running.')
+        try:
+            return {'publicBuild': engine.probe_official_build(project_state()['id'])}
+        finally:
+            STEAM_PROBE_LOCK.release()
     if action=='maps.floor':return set_manual_map_floor(project_state(),engine,request.get('map'),request.get('enabled'))
     if action == 'backups.export.filename':
         export_id = request.get('id')
@@ -2083,8 +2195,8 @@ def dispatch(request, engine=None, *, resume_running_only=False):
                 for entry in state.get('backups',{}).values()):
                 raise OperationBusyError('Wait for the active backup or restore rehearsal before database maintenance.')
             if 'requestId' in request:
-                if action not in {'services.restart','updates.apply'} or not isinstance(request['requestId'],str) or not re.fullmatch(r'[a-f0-9]{32}',request['requestId']):
-                    raise ValueError('Invalid scheduled maintenance request identity.')
+                if action not in {'services.restart','updates.apply','updates.recover'} or not isinstance(request['requestId'],str) or not re.fullmatch(r'[a-f0-9]{32}',request['requestId']):
+                    raise ValueError('Invalid maintenance request identity.')
                 if any(entry.get('phase') in {'preparing','running'} or entry.get('verification',{}).get('phase') in {'preparing','running'} for entry in state.get('backups',{}).values()):
                     raise OperationBusyError('A backup or restore rehearsal is still running.')
             state['operation']={'id':uuid.uuid4().hex,'action':action,'phase':'running','startedAt':time.time()}

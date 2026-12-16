@@ -33,7 +33,7 @@ import { useCommandDeck } from '../hooks/useCommandDeck'
 import { useStatus } from '../hooks/useStatus'
 import { useApi } from '../hooks/useApi'
 import { api, PlayerGuardCancelledError, withOnlinePlayerGuard } from '../api/client'
-import { completeDockerCommand } from '../api/dockerCommand'
+import { completeDockerCommand, startDockerServerUpdate, type DockerServerOperation } from '../api/dockerCommand'
 import { showRoutineSuccess } from '../hooks/useReducedRoutineUi'
 import { isLocalViewer } from '../util/viewer'
 import type { Command, CommandsResponse } from '../api/types'
@@ -384,14 +384,23 @@ export function Commands() {
   const portalAuth = usePortalAuth()
   const portalRole = portalAuth?.status.account?.role ?? null
   const { forceRefresh } = useStatus()
-  const cmdsState = useApi<CommandsResponse>('/api/commands', { intervalMs: 30_000 })
+  const cmdsState = useApi<CommandsResponse>('/api/commands', { intervalMs: 30_000, reconnectOnNetworkError: !docker })
 
   const [transferEditor, setTransferEditor] = useState<DirectorSettings | null>(null)
   const [directorEditor, setDirectorEditor] = useState<DirectorYaml | null>(null)
   const [running, setRunning] = useState<Set<string>>(new Set())
-  const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null)
-  const serverOperation = cmdsState.data?.state.operation
-  const updating = serverOperation?.action.startsWith('updates.')
+  const [toast, setToast] = useState<{ kind: 'ok' | 'err' | 'info'; msg: string } | null>(null)
+  const [startingUpdate, setStartingUpdate] = useState(false)
+  const launchingUpdate = useRef(false)
+  const [submittedUpdate, setSubmittedUpdate] = useState<DockerServerOperation>()
+  const currentOperation = cmdsState.data?.state.operation
+  const serverOperation = submittedUpdate && currentOperation?.id !== submittedUpdate.id
+    ? submittedUpdate : currentOperation
+  useEffect(() => {
+    if (submittedUpdate && currentOperation?.id === submittedUpdate.id) setSubmittedUpdate(undefined)
+  }, [currentOperation?.id, submittedUpdate])
+  const updating = serverOperation?.action.startsWith('updates.') ?? false
+  const updateBusy = startingUpdate || (updating && serverOperation?.phase === 'running')
   useEffect(() => {
     if (!updating || serverOperation?.phase !== 'running') return
     const timer = window.setInterval(() => { void cmdsState.refresh() }, 3000)
@@ -427,12 +436,31 @@ export function Commands() {
     }
   }, [serverSeenAt])
 
-  function showToast(kind: 'ok' | 'err', msg: string) {
+  function showToast(kind: 'ok' | 'err' | 'info', msg: string) {
     setToast({ kind, msg })
     window.setTimeout(() => setToast(t => (t?.msg === msg ? null : t)), 4000)
   }
 
   async function runCommand(c: Command) {
+    const updateCommand = docker && (c.name === 'update' || c.name === 'update-with-tanks') ? c.name : null
+    if (updateCommand) {
+      if (launchingUpdate.current || updateBusy) return
+      launchingUpdate.current = true
+      setStartingUpdate(true)
+      setToast(null)
+      try {
+        const operation = await startDockerServerUpdate(updateCommand, true)
+        if (operation) setSubmittedUpdate(operation)
+        else showToast('info', 'The update request could not be confirmed. Check the update status before trying again.')
+      } catch (error) {
+        showToast('err', error instanceof Error ? error.message : 'The server update could not be started.')
+      } finally {
+        void cmdsState.refresh()
+        launchingUpdate.current = false
+        setStartingUpdate(false)
+      }
+      return
+    }
     setRunning(s => new Set(s).add(c.name))
     try {
       const r = await withOnlinePlayerGuard(force =>
@@ -719,9 +747,10 @@ export function Commands() {
         <div className={`card p-3 mb-4 text-sm flex items-center gap-2 ${
           toast.kind === 'ok'
             ? 'border-success/40 bg-success/10 text-success'
-            : 'border-danger/40 bg-danger/10 text-danger'
+            : toast.kind === 'info' ? 'border-accent/40 bg-accent/10 text-text'
+              : 'border-danger/40 bg-danger/10 text-danger'
         }`}>
-          <Icon name={toast.kind === 'ok' ? 'CheckCircle2' : 'AlertCircle'} size={14} />
+          <Icon name={toast.kind === 'ok' ? 'CheckCircle2' : toast.kind === 'info' ? 'Info' : 'AlertCircle'} size={14} />
           {toast.msg}
         </div>
       )}
@@ -732,7 +761,7 @@ export function Commands() {
         </div>
       )}
 
-      {docker && (updatesOnly || updating) && <DockerUpdateProgress operation={updating ? serverOperation : undefined} />}
+      {docker && (updatesOnly || updating || startingUpdate) && <DockerUpdateProgress starting={startingUpdate} operation={updating ? serverOperation : undefined} />}
 
       {showWorkbench ? (
         <>
@@ -740,13 +769,13 @@ export function Commands() {
             tasks={updatesOnly ? tasks.filter(task => task.kind === 'command' && ['update', 'update-with-tanks'].includes(task.command.name)) : tasks}
             category={updatesOnly ? 'battlegroup' : commandCategory}
             onCategory={setCommandCategory}
-            busy={running.size > 0}
+            busy={running.size > 0 || updateBusy}
             renderTask={task => task.kind === 'command' ? (
               <CommandButtonInner
                 contextual
                 cmd={task.command}
                 busy={running.has(task.command.name)}
-                blocked={running.size > 0}
+                blocked={running.size > 0 || updateBusy}
                 onLaunch={() => { void runCommand(task.command) }}
               />
             ) : (

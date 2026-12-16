@@ -30,7 +30,8 @@ def snapshot(state, engine):
     host = host_capacity()
     policy = state.get('resourcePolicy', {})
     available_budget = max(1, math.floor(host['memoryBytes'] / GIB) - 2)
-    memory = min(policy.get('memoryGiB', available_budget), available_budget)
+    configured_memory = policy.get('memoryGiB')
+    memory = min(configured_memory, available_budget) if configured_memory is not None else available_budget
     maps = []
     reserved_memory = 0
     reserved_cpu = 0
@@ -45,7 +46,8 @@ def snapshot(state, engine):
                      'runningInstances': running, 'initialInstances': row['initialReplicas']})
         reserved_memory += running * row['memoryBytes']
         reserved_cpu += running * (cpu or 0)
-    return {'host': host, 'observedAt': time.time(), 'memoryGiB': memory, 'cpuCount': host['cpus'], 'serviceReserveGiB': 2,
+    return {'host': host, 'observedAt': time.time(), 'memoryGiB': memory, 'configuredMemoryGiB': configured_memory,
+            'memoryBalancingEnabled': state.get('memoryBalancingEnabled', False), 'cpuCount': host['cpus'], 'serviceReserveGiB': 2,
             'reservedMemoryGiB': reserved_memory / GIB, 'reservedCpus': reserved_cpu,
             'configured': bool(policy), 'maps': maps, 'pending': bool(state.get('pendingResourceChange')),
             'pendingAllocation': state.get('pendingResourceChange'),
@@ -53,9 +55,14 @@ def snapshot(state, engine):
 
 
 def validate_change(state, request, host):
-    memory, maps = request.get('memoryGiB', max(1, math.floor(host['memoryBytes'] / GIB) - 2)), request.get('maps')
-    if type(memory) is not int or not 3 <= memory <= math.floor(host['memoryBytes'] / GIB) - 2:
-        raise ValueError('Choose a server RAM budget of at least 3 GiB, leaving 2 GiB for the host.')
+    available_budget = max(1, math.floor(host['memoryBytes'] / GIB) - 2)
+    memory = request.get('memoryGiB', available_budget)
+    maps = request.get('maps')
+    dynamic = state.get('memoryBalancingEnabled', False)
+    max_budget = 4096 if dynamic else available_budget
+    if memory is not None and (type(memory) is not int or not 3 <= memory <= max_budget):
+        raise ValueError(f'Choose an automatic budget or a fixed server RAM budget from 3 to {max_budget} GiB.')
+    per_map_maximum = min(128, memory - 2) if memory is not None else 128
     rows = {row['map']: row for row in state.get('worldPlan', {}).get('maps', [])}
     if not isinstance(maps, list) or len(maps) != len(rows):
         raise ValueError('Supply allocations for every installed map.')
@@ -67,7 +74,7 @@ def validate_change(state, request, host):
         if not isinstance(name,str) or name not in rows or name in seen: raise ValueError('Choose each installed map exactly once.')
         seen.add(name)
         ram, cores = item.get('memoryGiB'), item.get('cpus')
-        if type(ram) not in (int,float) or not math.isfinite(ram) or not .25 <= ram <= min(128, memory - 2) or ram*4 != int(ram*4):
+        if type(ram) not in (int,float) or not math.isfinite(ram) or not .25 <= ram <= per_map_maximum or ram*4 != int(ram*4):
             raise ValueError('Choose map RAM in 0.25 GiB steps within the server budget.')
         if cores is not None and (type(cores) not in (int, float) or not math.isfinite(cores) or not .25 <= cores <= host['cpus']):
             raise ValueError('Leave CPU shared, or choose an optional map limit between 0.25 and the CPUs available to Docker.')
@@ -77,16 +84,16 @@ def validate_change(state, request, host):
         initial = sum(state.get('mapTargets', {}).get('game-' + str(p), 'running' if i < row['initialReplicas'] else 'stopped') == 'running'
                       for i, p in enumerate(row['partitions']))
         memory_total += initial * ram * GIB
-    if memory_total > memory * GIB:
+    if memory is not None and not dynamic and memory_total > memory * GIB:
         raise ValueError('The selected startup maps exceed the available server RAM budget. Adjust their sizes or stop an unused map.')
     return {'memoryGiB': memory, 'maps': allocations}
 
 
 def admit(state, engine, partitions):
     if state.get('pendingSwapChange'):raise ValueError('Retry or restore the pending Memory Swap change before starting maps.')
-    policy = state.get('resourcePolicy')
-    if not policy: return
     if state.get('pendingResourceChange'): raise ValueError('Finish the pending resource allocation before starting maps.')
+    budget = state.get('resourcePolicy', {}).get('memoryGiB')
+    if budget is None: return
     selected = set(partitions)
     running=set()
     measured=0
@@ -99,5 +106,5 @@ def admit(state, engine, partitions):
     for row in state['worldPlan']['maps']:
         count = len(selected.intersection(row['partitions']))
         memory += count * row['memoryBytes']
-    if memory > policy['memoryGiB'] * GIB:
+    if memory > budget * GIB:
         raise ValueError('Current map usage plus the requested map limits and service reserve exceed the configured server RAM budget.')

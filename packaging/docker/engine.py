@@ -84,10 +84,18 @@ class Engine:
             self.assert_swap_supported()
             request={**policy,'action':'configure','confirmation':request['confirmation']}
         else:request={'action':'status'}
-        own=self.inspect(os.environ['HOSTNAME'])
+        own_image = self.inspect(os.environ['HOSTNAME'])['Image']
+        image = self.request('GET', '/images/'+quote(own_image, safe='')+'/json', expected=(200,404))
+        if image:
+            image_id = own_image
+        else:
+            fallback = self.request('GET', '/images/dst-docker-manager%3Alocal/json', expected=(200,404))
+            if not fallback or (fallback.get('Config', {}).get('Labels') or {}).get('io.dst.host-swap-helper') != '1':
+                raise EngineError('The packaged Memory Swap helper image is unavailable.')
+            image_id = fallback['Id']
         name='dst-'+project+'-host-swap-'+secrets.token_hex(8)
         return self.request('POST','/containers/create?name='+name,{
-            'Image':own['Image'],'User':'0:0','Entrypoint':['python3','/opt/dst-manager/host_memory_swap.py'],
+            'Image':image_id,'User':'0:0','Entrypoint':['python3','/opt/dst-manager/host_memory_swap.py'],
             'Cmd':[json.dumps({**request,'project':project})],
             'Labels':{'io.dst.managed':'true','io.dst.project':project,'io.dst.component':'host-memory-swap'},
             'HostConfig':{'NetworkMode':'none','Privileged':not read_only,'ReadonlyRootfs':False,
@@ -135,6 +143,44 @@ class Engine:
                 'Tmpfs':{'/tmp':'rw,nosuid,size=64m,uid=10001,gid=10001', '/home/dst':'rw,nosuid,size=256m,uid=10001,gid=10001'},
                 'Mounts':[{'Type':'volume', 'Source':assets_volume, 'Target':'/srv/dst'}],
                 'LogConfig':{'Type':'json-file','Config':{'max-size':'2m','max-file':'2'}}}})['Id']
+
+    def probe_official_build(self, project):
+        if not re.fullmatch(r'[a-f0-9]{32}', project):
+            raise ValueError('Invalid project for official Steam metadata.')
+        definition = self.request('GET', '/images/dst-docker-assets%3Alocal/json')
+        if definition.get('Config', {}).get('Labels', {}).get('io.dst.asset-installer') != 'true':
+            raise ValueError('The packaged official Steam utility is unavailable.')
+        component = 'asset-probe'
+        labels = {'io.dst.managed': 'true', 'io.dst.project': project, 'io.dst.component': component}
+        identifier = self.request('POST', '/containers/create', {
+            'Image': definition['Id'], 'User': '10001:10001',
+            'Env': ['DST_STEAM_BUILD_PROBE=1'], 'Labels': labels,
+            'HostConfig': {'NetworkMode': 'bridge', 'ReadonlyRootfs': True, 'Init': True,
+                           'CapDrop': ['ALL'], 'SecurityOpt': ['no-new-privileges:true'],
+                           'Memory': 768 * 1024**2, 'MemorySwap': 768 * 1024**2, 'PidsLimit': 64,
+                           'Tmpfs': {'/tmp': 'rw,nosuid,size=64m,uid=10001,gid=10001',
+                                     '/home/dst': 'rw,exec,nosuid,nodev,size=512m,uid=10001,gid=10001'},
+                           'LogConfig': {'Type': 'json-file', 'Config': {'max-size': '1m', 'max-file': '1'}}}
+        })['Id']
+        try:
+            self.lifecycle(identifier, project, 'start')
+            deadline = time.monotonic() + 32
+            while time.monotonic() < deadline:
+                state = self.assert_owned(identifier, project, component)['State']
+                if state['Status'] in {'exited', 'dead'}:
+                    if state.get('ExitCode') != 0:
+                        break
+                    output = b''.join(self.iter_logs(identifier, labels, tail=1, max_bytes=1024)).decode()
+                    # Docker prefixes each output line with an RFC3339 timestamp.
+                    result = json.loads(output.split(' ', 1)[1])
+                    if result.get('appId') == '4754530' and re.fullmatch(r'[0-9]{1,18}', result.get('publicBuild', '')):
+                        return result['publicBuild']
+                    break
+                time.sleep(.5)
+            raise EngineError('SteamCMD could not verify the current official self-host build.')
+        finally:
+            self.assert_owned(identifier, project, component)
+            self.request('DELETE', '/containers/' + identifier + '?force=true', expected=(204,))
 
     def iter_logs(self, identifier, expected_labels, *, tail='all', max_bytes=None):
         if tail != 'all' and (type(tail) is not int or not 1 <= tail <= 500):

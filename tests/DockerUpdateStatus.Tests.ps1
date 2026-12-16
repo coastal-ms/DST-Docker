@@ -15,6 +15,12 @@ Describe 'Native manual update and recorded recovery dispatch' {
         $reply.ok|Should -BeTrue
         Should -Invoke Invoke-DuneDockerManager -Times 1 -ParameterFilter {$Request.action -eq 'updates.apply' -and $Request.expectedBuild -ceq '121' -and $Request.allowOnline -eq $true}
     }
+    It 'preserves the browser request identity for apply and recovery' {
+        Start-DuneDockerFuncomUpdate -RequestId ('a'*32) | Out-Null
+        Start-DuneDockerFuncomUpdate -Recover -RequestId ('b'*32) | Out-Null
+        Should -Invoke Invoke-DuneDockerManager -Times 1 -ParameterFilter {$Request.action -eq 'updates.apply' -and $Request.requestId -ceq ('a'*32)}
+        Should -Invoke Invoke-DuneDockerManager -Times 1 -ParameterFilter {$Request.action -eq 'updates.recover' -and $Request.requestId -ceq ('b'*32)}
+    }
     It 'only selects Tank preservation with an explicit request' {
         Start-DuneDockerFuncomUpdate | Out-Null
         Start-DuneDockerFuncomUpdate -WithTanks | Out-Null
@@ -49,6 +55,7 @@ Describe 'Native manual update and recorded recovery dispatch' {
 Describe 'Native non-destructive Funcom update checks' {
     BeforeEach {
         Mock Invoke-DuneDockerManager {@{ok=$true;data=@{appId='4754530';installedBuild='120'}}}
+        Mock Invoke-DuneDockerManager {@{ok=$true;data=@{publicBuild='120'}}} -ParameterFilter {$Request.action -eq 'assets.public-build'}
         Mock Invoke-RestMethod {@{data=@{'4754530'=@{depots=@{branches=@{public=@{buildid='121'}}}}}}}
         Mock Get-DuneRestartSchedule {Get-DuneRestartScheduleDefault}
         Mock Save-DuneRestartSchedule {}
@@ -71,8 +78,23 @@ Describe 'Native non-destructive Funcom update checks' {
         $r.available|Should -BeFalse
         Should -Invoke Save-DuneRestartSchedule -Times 0
     }
+    It 'checks Steam directly when the mirror incorrectly reports the installed build' {
+        Mock Invoke-RestMethod {@{data=@{'4754530'=@{depots=@{branches=@{public=@{buildid='120'}}}}}}}
+        Mock Invoke-DuneDockerManager {@{ok=$true;data=@{publicBuild='123'}}} -ParameterFilter {$Request.action -eq 'assets.public-build'}
+        $r=Get-DuneDockerFuncomUpdateStatus
+        $r.available|Should -BeTrue
+        $r.latestBuild|Should -Be '123'
+        $r.source|Should -Be 'steamcmd'
+    }
+    It 'checks the official Steam build on apply without consulting the mirror' {
+        Mock Invoke-DuneDockerManager {@{ok=$true;data=@{publicBuild='123'}}} -ParameterFilter {$Request.action -eq 'assets.public-build'}
+        $r=Get-DuneDockerFuncomUpdateStatus -VerifySteam
+        $r.latestBuild|Should -Be '123'
+        Should -Invoke Invoke-RestMethod -Times 0
+    }
     It 'rejects missing upstream version metadata without overwriting the last successful result' {
         Mock Invoke-RestMethod {@{data=@{}}}
+        Mock Invoke-DuneDockerManager {@{ok=$false}} -ParameterFilter {$Request.action -eq 'assets.public-build'}
         $r=Get-DuneDockerFuncomUpdateStatus -Persist
         $r.status|Should -Be 502
         $r.ok|Should -BeFalse
@@ -87,9 +109,10 @@ Describe 'Native non-destructive Funcom update checks' {
     }
     It 'keeps an upstream outage as an error rather than reporting up to date' {
         Mock Invoke-RestMethod {throw 'Metadata service unavailable'}
+        Mock Invoke-DuneDockerManager {@{ok=$false}} -ParameterFilter {$Request.action -eq 'assets.public-build'}
         $r=Get-DuneDockerFuncomUpdateStatus -Persist
         $r.ok|Should -BeFalse
-        $r.message|Should -Match 'unavailable'
+        $r.message|Should -Match 'SteamCMD could not verify'
         Should -Invoke Save-DuneRestartSchedule -Times 0
     }
 }

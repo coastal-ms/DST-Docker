@@ -14,7 +14,7 @@ class SettingsAdapterTests(unittest.TestCase):
         self.engine.inspect.return_value={'Image':'own-helper-image'}
         self.engine.assert_owned.return_value={'State':{'Status':'exited'},'Mounts':[
             {'Type':'volume','Name':'dst-'+self.project+'-game-1-saved','Destination':'/home/dune/server/DuneSandbox/Saved'}]}
-        def request(method,path,body=None):
+        def request(method,path,body=None,**kwargs):
             if path=='/volumes/control':return {'Labels':{'com.docker.compose.volume':'dst-map-control'}}
             if path.startswith('/volumes/'):return {'Labels':{'io.dst.managed':'true','io.dst.project':self.project}}
             if path.startswith('/images/'):return {'Id':'own-helper-image'}
@@ -33,6 +33,15 @@ class SettingsAdapterTests(unittest.TestCase):
         self.assertEqual(spec['HostConfig']['CapDrop'],['ALL'])
         self.assertEqual([m['Target'] for m in spec['HostConfig']['Mounts']],['/saved','/control'])
         self.assertNotIn('docker.sock',str(spec))
+
+    def test_missing_manager_image_requires_a_qualified_local_helper(self):
+        self.engine.request.side_effect = [
+            None, {'Id': 'replacement', 'Config': {'Labels': {'io.dst.settings-helper': '1'}}},
+        ]
+        self.assertEqual(settings_adapter.resolve_image(self.engine, {'Image': 'missing'}), 'replacement')
+        self.engine.request.side_effect = [None, {'Id': 'wrong', 'Config': {'Labels': {}}}]
+        with self.assertRaisesRegex(ValueError, 'Settings helper image is unavailable'):
+            settings_adapter.resolve_image(self.engine, {'Image': 'missing'})
 
     def test_foreign_saved_storage_and_control_volume_are_rejected(self):
         self.engine.assert_owned.return_value['Mounts'][0]['Name']='foreign-volume'

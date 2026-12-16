@@ -1,5 +1,15 @@
 # DST Docker changelog
 
+## [1.1.12] - 2026-12-16
+
+### Fixed
+- Check Steam directly when the cached build metadata does not show an update.
+- Support optional Regis Tanks on Funcom Linux server image 2205802.
+- Update Vite to address a security advisory.
+
+### Changed
+- Add an emote and three cosmetics, and refresh item display names.
+
 ## [1.1.11]
 
 - Grant every available specialization keystone and apply the right reward effects, including Without Rhythm.

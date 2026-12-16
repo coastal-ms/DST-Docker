@@ -103,21 +103,34 @@ function Invoke-DuneDockerManager {
 }
 
 function Get-DuneDockerFuncomUpdateStatus {
-    param([switch]$Persist)
+    param([switch]$Persist,[switch]$VerifySteam)
     $checkedAt=[DateTimeOffset]::UtcNow.ToString('o')
     try {
         $reply=Invoke-DuneDockerManager -Request @{action='assets.version'}
         if(-not $reply.ok){throw 'The official installed Steam manifest could not be read.'}
         $installed=[string]$reply.data.installedBuild
         if($reply.data.appId -cne '4754530' -or $installed -notmatch '^\d{1,18}$'){throw 'The installed self-host package version is invalid.'}
-        # Same public metadata service used by the existing VM update check.
-        # Checking never downloads/replaces assets or restarts any service.
-        $info=Invoke-RestMethod -Uri 'https://api.steamcmd.net/v1/info/4754530' -TimeoutSec 8 -ErrorAction Stop
-        $latest=[string]$info.data.'4754530'.depots.branches.public.buildid
-        if($latest -notmatch '^\d{1,18}$' -or [long]$latest -le 0){throw 'The public update service did not return a valid self-host build.'}
+        $latest=''
+        $source='api'
+        # The metadata mirror can lag behind Steam during a release. Never
+        # report an installation as current from a matching mirror value alone.
+        if(-not $VerifySteam){
+            try {
+                $info=Invoke-RestMethod -Uri 'https://api.steamcmd.net/v1/info/4754530' -TimeoutSec 5 -ErrorAction Stop
+                $latest=[string]$info.data.'4754530'.depots.branches.public.buildid
+            } catch {}
+        }
+        if($latest -notmatch '^\d{1,18}$' -or [long]$latest -le [long]$installed){
+            $official=Invoke-DuneDockerManager -Request @{action='assets.public-build'}
+            $latest=[string]$official.data.publicBuild
+            if(-not $official.ok -or $latest -notmatch '^\d{1,18}$' -or [long]$latest -le 0){
+                throw 'SteamCMD could not verify the latest official self-host build.'
+            }
+            $source='steamcmd'
+        }
         $available=[long]$latest -gt [long]$installed
         $mapLayoutUpdate=[long]$latest -eq [long]$installed -and [bool]$reply.data.mapLayoutUpdate
-        $result=@{ok=$true;available=$available;installedBuild=$installed;latestBuild=$latest;checkedAt=$checkedAt;source='api';
+        $result=@{ok=$true;available=$available;installedBuild=$installed;latestBuild=$latest;checkedAt=$checkedAt;source=$source;
             mapLayoutUpdate=$mapLayoutUpdate;
             message=$(if($mapLayoutUpdate){'New maps are available in the installed Funcom build. Apply the server update to add them to this world.'}elseif($available){"Funcom server update available (installed $installed, latest $latest)."}else{"Server is up to date (build $installed)."})}
         if($Persist){
@@ -136,12 +149,20 @@ function Get-DuneDockerFuncomUpdateStatus {
 }
 
 function Start-DuneDockerFuncomUpdate {
-    param([bool]$AllowOnline=$false,[switch]$Recover,[switch]$WithTanks)
-    if($Recover){return Invoke-DuneDockerManager -Request @{action='updates.recover'}}
-    $version=Get-DuneDockerFuncomUpdateStatus -Persist
+    param([bool]$AllowOnline=$false,[switch]$Recover,[switch]$WithTanks,[string]$RequestId)
+    $request=@{action=if($Recover){'updates.recover'}else{'updates.apply'}}
+    if($RequestId){
+        if($RequestId -cnotmatch '^[a-f0-9]{32}$'){return @{ok=$false;error='Invalid update request identity.'}}
+        $request.requestId=$RequestId
+    }
+    if($Recover){return Invoke-DuneDockerManager -Request $request}
+    $version=Get-DuneDockerFuncomUpdateStatus -Persist -VerifySteam
     if(-not $version.ok){return @{ok=$false;error=$version.message}}
     if([long]$version.latestBuild -lt [long]$version.installedBuild){return @{ok=$false;error='The public build is older than this installation. Automatic downgrade was blocked.'}}
-    return Invoke-DuneDockerManager -Request @{action='updates.apply';expectedBuild=[string]$version.latestBuild;allowOnline=$AllowOnline;withTanks=[bool]$WithTanks}
+    $request.expectedBuild=[string]$version.latestBuild
+    $request.allowOnline=$AllowOnline
+    $request.withTanks=[bool]$WithTanks
+    return Invoke-DuneDockerManager -Request $request
 }
 
 function Get-DuneDockerContainers {
