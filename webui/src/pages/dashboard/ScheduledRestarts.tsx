@@ -6,6 +6,7 @@ import {
   saveRestartSchedule,
   checkFuncomUpdate,
   testDiscordWebhook,
+  type FuncomUpdateResult,
   type RestartSchedule,
 } from '../../api/restartSchedule'
 
@@ -42,7 +43,43 @@ const FIELD_CLASS =
   'hover:border-accent/60 focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent ' +
   'transition-colors cursor-text [color-scheme:dark]'
 
-export function ScheduledRestarts() {
+type CardMessage = {
+  kind: 'ok' | 'err' | 'available' | 'pending'
+  text: string
+  awaitingCheckAfter?: string
+}
+
+function savedUpdateCheck(s: RestartSchedule | null, previousCheckedAt: string): FuncomUpdateResult | null {
+  if (!s?.updateCheckedAt || !s.installedBuild || !s.latestBuild) return null
+  if (previousCheckedAt && !(Date.parse(s.updateCheckedAt) > Date.parse(previousCheckedAt))) return null
+  return {
+    ok: true, available: s.updateAvailable, installedBuild: s.installedBuild,
+    latestBuild: s.latestBuild, checkedAt: s.updateCheckedAt,
+    message: s.updateAvailable
+      ? 'Funcom server update available (installed ' + s.installedBuild + ', latest ' + s.latestBuild + ').'
+      : 'Server is up to date (build ' + s.installedBuild + ').',
+  }
+}
+
+// Steam and the metadata fallback can together outlast a browser response.
+// Read the saved result without issuing a duplicate check.
+async function recoverDockerUpdateCheck(previousCheckedAt: string): Promise<FuncomUpdateResult | null> {
+  const deadline = Date.now() + 55_000
+  while (Date.now() < deadline) {
+    try {
+      const result = savedUpdateCheck(await getRestartSchedule(AbortSignal.timeout(3000)), previousCheckedAt)
+      if (result) return result
+    } catch { /* the saved result may still be arriving */ }
+    await new Promise(resolve => window.setTimeout(resolve, 1500))
+  }
+  return null
+}
+
+function updateCheckMessage(r: FuncomUpdateResult): CardMessage {
+  return { kind: r.available ? 'available' : 'ok', text: r.message }
+}
+
+export function ScheduledRestarts({ onUpdateChecked }: { onUpdateChecked?: () => void } = {}) {
   const [sched, setSched] = useState<RestartSchedule | null>(null)
   const [enabled, setEnabled] = useState(false)
   const [time, setTime] = useState('04:00')
@@ -62,7 +99,7 @@ export function ScheduledRestarts() {
   const [saving, setSaving] = useState(false)
   const [checking, setChecking] = useState(false)
   const [testing, setTesting] = useState(false)
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [msg, setMsg] = useState<CardMessage | null>(null)
   const [expanded, setExpanded] = useState<boolean>(() => {
     try { return localStorage.getItem('dst.schedRestarts.expanded') === '1' } catch { return false }
   })
@@ -103,7 +140,7 @@ export function ScheduledRestarts() {
       if (pending || document.visibilityState === 'hidden') return
       pending = true
       try {
-        const fresh = await getRestartSchedule()
+        const fresh = await getRestartSchedule(AbortSignal.timeout(3000))
         if (!cancelled) setSched(previous => previous && ({
           ...previous,
           lastRestartDate: fresh.lastRestartDate, lastResult: fresh.lastResult,
@@ -123,6 +160,11 @@ export function ScheduledRestarts() {
   useEffect(() => {
     try { localStorage.setItem('dst.schedRestarts.expanded', expanded ? '1' : '0') } catch { /* ignore */ }
   }, [expanded])
+
+  const recoveredCheck = msg?.awaitingCheckAfter !== undefined
+    ? savedUpdateCheck(sched, msg.awaitingCheckAfter)
+    : null
+  const visibleMsg = recoveredCheck ? updateCheckMessage(recoveredCheck) : msg
 
   const webhookInputValid = webhookInput.trim() === '' || WEBHOOK_RE.test(webhookInput.trim())
   const mentionValid = mention.trim() === '' || MENTION_RE.test(mention.trim())
@@ -164,18 +206,34 @@ export function ScheduledRestarts() {
   const runCheck = useCallback(async () => {
     setChecking(true)
     setMsg(null)
+    const docker = sched?.hostingBackend === 'docker'
+    const previousCheckedAt = sched?.updateCheckedAt ?? ''
     try {
-      const r = await checkFuncomUpdate()
-      setMsg({ kind: r.available ? 'err' : 'ok', text: r.message })
-      if (sched?.hostingBackend === 'docker') {
+      let r: FuncomUpdateResult | null
+      try {
+        r = await checkFuncomUpdate(!docker)
+      } catch (error) {
+        if (!docker || error instanceof ApiError) throw error
+        r = await recoverDockerUpdateCheck(previousCheckedAt)
+      }
+      if (!r) {
+        setMsg({
+          kind: 'pending', text: 'Waiting for the saved update check result.',
+          awaitingCheckAfter: previousCheckedAt,
+        })
+        return
+      }
+      setMsg(updateCheckMessage(r))
+      if (docker) {
         setSched(previous => previous && ({ ...previous, updateAvailable: r.available, installedBuild: r.installedBuild, latestBuild: r.latestBuild, updateCheckedAt: r.checkedAt }))
       } else void load()
+      onUpdateChecked?.()
     } catch (e) {
       setMsg({ kind: 'err', text: e instanceof ApiError ? e.message : 'Update check failed.' })
     } finally {
       setChecking(false)
     }
-  }, [load, sched?.hostingBackend])
+  }, [load, onUpdateChecked, sched?.hostingBackend, sched?.updateCheckedAt])
 
   const runTest = useCallback(async () => {
     setTesting(true)
@@ -489,8 +547,8 @@ export function ScheduledRestarts() {
             </div>
           </div>
 
-          {msg && (
-            <p className={`text-xs mt-3 break-words ${msg.kind === 'ok' ? 'text-success' : 'text-danger'}`}>{msg.text}</p>
+          {visibleMsg && (
+            <p className={`text-xs mt-3 break-words ${visibleMsg.kind === 'available' ? 'text-warning' : visibleMsg.kind === 'ok' ? 'text-success' : visibleMsg.kind === 'pending' ? 'text-text-muted' : 'text-danger'}`}>{visibleMsg.text}</p>
           )}
 
           <div className="flex items-center justify-between gap-3 mt-4 flex-wrap">
@@ -502,7 +560,7 @@ export function ScheduledRestarts() {
                 className="btn-secondary"
                 title={sched?.hostingBackend === 'docker' ? 'Check the installed self-host package against the latest public build without stopping the server.' : 'Check now whether Funcom has released a server update (non-destructive). Otherwise this runs automatically during each scheduled restart.'}
               >
-                <Icon name="RefreshCw" size={14} className={checking ? 'animate-spin' : ''} /> Check for server update
+                <Icon name="RefreshCw" size={14} className={checking ? 'animate-spin' : ''} /> {checking ? 'Checking…' : 'Check for server update'}
               </button>
             </div>
             <button

@@ -228,6 +228,15 @@ class ManagerTests(unittest.TestCase):
         manager.atomic(target,'candidate')
         self.assertEqual(target.read_text(),'candidate')
 
+    def test_pending_container_does_not_get_an_age_before_first_start(self):
+        state = {'id': 'a'*32, 'phase': 'new', 'services': {'game-2': {'id': 'pending', 'phase': 'prepared'}}}
+        engine = Mock(spec=manager.Engine)
+        engine.assert_owned.return_value = {
+            'State': {'Status': 'created', 'StartedAt': '0001-01-01T00:00:00Z'}
+        }
+        status = manager.public_state(state, engine, observe=False)
+        self.assertNotIn('startedAt', status['services'][0])
+
     def test_active_operation_status_does_not_persist_a_stale_copy_when_staging_finishes(self):
         state={'id':'a'*32,'phase':'new','operation':{'id':'owned','phase':'running'}}
         with patch.object(manager.asset_updates,'observe_stage',return_value=({'phase':'ready'},True)),patch.object(manager,'save') as save:
@@ -248,6 +257,36 @@ class ManagerTests(unittest.TestCase):
         engine.assert_owned.return_value={'State':{'Status':'running'}}
         with self.assertRaisesRegex(ValueError,'Stop the gateway'):manager.start_services(state,engine,publish_gateway=False)
         engine.lifecycle.assert_not_called()
+
+    def test_staged_start_uses_existing_swap_and_starts_each_map_before_opening_the_gateway(self):
+        from contextlib import ExitStack
+        gib = manager.resource_policy.GIB
+        state = {'id': 'a'*32, 'services': {
+            name: {'id': name, 'phase': 'prepared'}
+            for name in ('gateway','director','text-router','game-1','game-2')},
+            'memorySwap': {'enabled': True, 'perServerGiB': 2},
+            'memoryBalancingEnabled': True,
+            'worldPlan': {'maps': [
+                {'map': 'Hagga', 'partitions': [1], 'initialReplicas': 1, 'memoryBytes': 12*gib},
+                {'map': 'Overmap', 'partitions': [2], 'initialReplicas': 1, 'memoryBytes': 2*gib}]}}
+        engine = Mock(spec=manager.Engine)
+        engine.assert_owned.return_value = {'State': {'Status': 'exited'}}
+        starts = []
+        engine.lifecycle.side_effect = lambda name, _, action: starts.append((name, action))
+        with ExitStack() as patches:
+            for name in ('prepare_connections','prepare_director_login','ensure_database_ready',
+                         'wait_for_update_queues','prepare_map_observers','prepare_file_browser',
+                         'prepare_settings_service','public_state'):
+                patches.enter_context(patch.object(manager, name))
+            patches.enter_context(patch.object(manager.director_settings,'deploy_before_start'))
+            patches.enter_context(patch.object(manager.regis_compatibility,'assert_prepared_images'))
+            patches.enter_context(patch.object(manager.resource_policy, 'host_capacity', side_effect=[
+                {'availableBytes': 12*gib, 'swapFreeBytes': 3*gib}, {'availableBytes': 6*gib, 'swapFreeBytes': gib}]))
+            patches.enter_context(patch.object(manager, 'wait_for_maintenance_map',
+                side_effect=lambda _, __, partition: starts.append((f'game-{partition}', 'ready'))))
+            manager.start_services(state, engine)
+        self.assertEqual(starts,[('text-router','start'),('director','start'),('game-1','start'),
+                                 ('game-1','ready'),('game-2','start'),('game-2','ready'),('gateway','start')])
 
     def test_existing_director_gets_a_stable_private_signing_secret_before_start(self):
         engine=Mock(spec=manager.Engine)
@@ -563,9 +602,17 @@ class ManagerTests(unittest.TestCase):
         state=manager.project_state();state.update(desiredState='running',services={},worldPlan={
             'games':[{'partition':8,'map':'DeepDesert_1'}],'maps':[{'map':'DeepDesert_1','memoryBytes':15*1024**3}]})
         engine=FakeEngine();engine.create_component=Mock()
-        with patch.object(manager,'Path') as path:
-            path.return_value.read_text.return_value='MemAvailable: 1024 kB\nMemTotal: 65536 kB\n'
+        with patch.object(manager.resource_policy,'host_capacity',return_value={'availableBytes':1024*1024}):
             with self.assertRaisesRegex(ValueError,'This start needs'):manager.control_map(state,engine,8,True)
+    def test_deep_desert_admits_configured_swap_without_using_physical_reserve(self):
+        gib = manager.resource_policy.GIB
+        state = {'memorySwap': {'enabled': True, 'perServerGiB': 2}}
+        capacity = {'availableBytes': int(15.8*gib), 'swapFreeBytes': int(3.4*gib)}
+        self.assertTrue(manager.map_start_fits(state, 15*gib, capacity))
+        self.assertFalse(manager.map_start_fits({}, 15*gib, capacity))
+        self.assertFalse(manager.map_start_fits(state, 15*gib, {**capacity, 'swapFreeBytes': gib}))
+        self.assertFalse(manager.map_start_fits(state, gib, {'availableBytes': gib, 'swapFreeBytes': 8*gib}))
+
     def test_map_start_does_not_reserve_unused_memory_in_other_maps_limits(self):
         gib=1024**3
         state={'id':'a'*32,'desiredState':'running','services':{f'game-{n}':{'id':str(n),'phase':'prepared'} for n in (1,2,8)},
@@ -573,7 +620,7 @@ class ManagerTests(unittest.TestCase):
                             'maps':[{'map':'DeepDesert_1','partitions':[8],'memoryBytes':13*gib,'initialReplicas':0}]}}
         engine=Mock(spec=manager.Engine)
         engine.assert_owned.side_effect=lambda identifier,*args:{'State':{'Status':'created' if identifier=='8' else 'running'},'HostConfig':{'Memory':(14 if identifier=='1' else 2)*gib}}
-        with patch.object(manager.Path,'read_text',return_value='MemAvailable: 17406361 kB\nMemTotal: 30828134 kB\n'),patch.object(manager,'save'),patch.object(manager,'set_map_floor'),patch.object(manager,'prepare_map_observers'),patch.object(manager,'public_state',return_value={}),patch.object(manager.regis_compatibility,'assert_prepared_images'):
+        with patch.object(manager.resource_policy,'host_capacity',return_value={'availableBytes':16*gib}),patch.object(manager,'save'),patch.object(manager,'set_map_floor'),patch.object(manager,'prepare_map_observers'),patch.object(manager,'public_state',return_value={}),patch.object(manager.regis_compatibility,'assert_prepared_images'):
             manager.control_map(state,engine,8,True)
         engine.lifecycle.assert_called_once_with('8','a'*32,'start')
         engine.create_component.assert_not_called()
@@ -593,7 +640,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_director_scaling_is_journaled_and_keeps_other_mutations_serial(self):
         state=manager.project_state();state.update(worldId='sh-fixture',desiredState='running',scaler={'coreAdapterApplied':True},
-            services={},worldPlan={'maps':[{'map':'SH_Arrakeen','partitions':[3],'initialReplicas':0}]})
+            services={},worldPlan={'maps':[{'map':'SH_Arrakeen','partitions':[3],'initialReplicas':0,'memoryBytes':2*1024**3}]})
         entered=threading.Event();release=threading.Event()
         def slow_map(*args,**kwargs):entered.set();release.wait(5)
         patch_value=[{'op':'replace','path':'/spec/replicas','value':1},{'op':'replace','path':'/spec/partitions','value':[3]}]
@@ -607,6 +654,24 @@ class ManagerTests(unittest.TestCase):
                 self.assertEqual(manager.project_state()['operation']['phase'],'completed')
                 self.assertEqual(control.call_args.args[2:],(3,True));self.assertTrue(control.call_args.kwargs['automatic'])
         finally:release.set()
+
+    def test_director_does_not_accept_an_allocation_that_cannot_start(self):
+        gib = manager.resource_policy.GIB
+        state = manager.project_state()
+        state.update(worldId='sh-fixture', desiredState='running', scaler={'coreAdapterApplied': True},
+            services={}, memorySwap={'enabled': True, 'perServerGiB': 2},
+            worldPlan={'maps':[{'map':'DeepDesert_1','partitions':[8],'initialReplicas':0,'memoryBytes':15*gib}]})
+        desired = [{'op':'replace','path':'/spec/replicas','value':1},
+                   {'op':'replace','path':'/spec/partitions','value':[8]}]
+        engine = FakeEngine()
+        with patch.object(manager.resource_policy, 'host_capacity',
+                          return_value={'availableBytes':15*gib, 'swapFreeBytes':gib}), \
+             patch.object(manager.threading, 'Thread') as thread:
+            with self.assertRaisesRegex(ValueError, 'physical host headroom'):
+                manager.request_scale(state, engine, 'sh-fixture-deepdesert-1', desired)
+        self.assertNotIn('scalePending', state)
+        self.assertNotIn('mapTargets', state)
+        thread.assert_not_called()
 
     def test_director_cannot_retire_a_pinned_or_unobserved_occupied_map(self):
         state=manager.project_state();state.update(worldId='sh-fixture',desiredState='running',scaler={'coreAdapterApplied':True},

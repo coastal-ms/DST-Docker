@@ -72,3 +72,48 @@ it('checks for Docker updates without resetting the unsaved schedule', async () 
   expect(request.get).toHaveBeenCalledTimes(1)
   expect(request.save).not.toHaveBeenCalled()
 })
+
+it('reconciles a dropped check response in the card without resetting unsaved edits', async () => {
+  const onUpdateChecked = vi.fn()
+  request.get.mockResolvedValueOnce({ ...snapshot, updateCheckedAt: '2026-12-10T12:00:00Z' })
+    .mockResolvedValueOnce({
+      ...snapshot, updateAvailable: true, installedBuild: '27262760',
+      latestBuild: '27415493', updateCheckedAt: '2026-12-16T20:00:00Z',
+    })
+  request.check.mockRejectedValueOnce(new TypeError('NetworkError when attempting to fetch resource.'))
+  render(<ScheduledRestarts onUpdateChecked={onUpdateChecked} />)
+  const zone = await screen.findByLabelText('Restart time zone')
+  fireEvent.change(zone, { target: { value: 'Europe/London' } })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Check for server update' }))
+  expect(await screen.findByText(/Funcom server update available/)).toHaveClass('text-warning')
+  expect(zone).toHaveValue('Europe/London')
+  expect(request.check).toHaveBeenCalledExactlyOnceWith(false)
+  expect(onUpdateChecked).toHaveBeenCalledOnce()
+  expect(screen.queryByText('Update check failed.')).not.toBeInTheDocument()
+})
+
+it('replaces an unconfirmed check with a result saved after the browser stopped waiting', async () => {
+  vi.useFakeTimers()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  try {
+    await act(async () => { render(<ScheduledRestarts />) })
+    request.check.mockRejectedValueOnce(new TypeError('NetworkError when attempting to fetch resource.'))
+    fireEvent.click(screen.getByRole('button', { name: 'Check for server update' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(57_000) })
+    expect(screen.getByText('Waiting for the saved update check result.')).toHaveClass('text-text-muted')
+    expect(screen.queryByText('Update check failed.')).not.toBeInTheDocument()
+
+    request.get.mockResolvedValue({
+      ...snapshot, updateAvailable: true, installedBuild: '27262760', latestBuild: '27415493',
+      updateCheckedAt: '2026-12-16T21:10:39Z',
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(screen.getByText(/Funcom server update available.*27415493/)).toHaveClass('text-warning')
+    expect(screen.queryByText('Waiting for the saved update check result.')).not.toBeInTheDocument()
+    expect(request.check).toHaveBeenCalledTimes(1)
+  } finally {
+    visibility.mockRestore()
+    vi.useRealTimers()
+  }
+})

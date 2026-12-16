@@ -198,7 +198,7 @@ function Invoke-DuneDockerRestartScheduleTick {
         if($state.applyFuncomUpdates){
             # Already inside the schedule lock; persist the checked metadata
             # here rather than recursively acquiring it through -Persist.
-            $version=Get-DuneDockerFuncomUpdateStatus
+            $version=Get-DuneDockerFuncomUpdateStatus -VerifySteam
             if(-not $version.ok){throw ('Scheduled update check failed before stopping the world: '+$version.message)}
             if([long]$version.latestBuild -lt [long]$version.installedBuild){throw 'Scheduled downgrade was blocked before stopping the world.'}
             $state.updateAvailable=[bool]$version.available;$state.installedBuild=[string]$version.installedBuild

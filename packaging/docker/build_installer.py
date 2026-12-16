@@ -1,7 +1,8 @@
 """Build a private standalone Linux installer from an explicit Git snapshot."""
-import argparse,base64,hashlib,os,json
+import argparse,base64,hashlib,io,os,json
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 
 def package(template,archive,revision,version=''):
@@ -14,10 +15,24 @@ def package(template,archive,revision,version=''):
     if template.count(marker)!=1:raise ValueError('Installer template marker changed.')
     return template.replace(marker,payload).replace('\r\n','\n').encode('utf-8')
 
+def validate_webui_encoding(archive):
+    text_extensions = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css', '.html', '.json', '.svg', '.webmanifest'}
+    with tarfile.open(fileobj=io.BytesIO(archive), mode='r|gz') as source:
+        for entry in source:
+            if not entry.isfile() or not entry.name.startswith('webui/') or Path(entry.name).suffix not in text_extensions:
+                continue
+            with source.extractfile(entry) as stream:
+                try:
+                    stream.read().decode('utf-8')
+                except UnicodeDecodeError as error:
+                    raise ValueError(f'{entry.name} is not valid UTF-8 at byte {error.start}.') from error
+
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--repository',type=Path,default=Path(__file__).resolve().parents[2]);parser.add_argument('--revision',default='HEAD');parser.add_argument('--output',type=Path,required=True);args=parser.parse_args()
     revision=subprocess.check_output(['git','rev-parse','--verify',args.revision+'^{commit}'],cwd=args.repository,text=True).strip()
     archive=subprocess.check_output(['git','archive','--format=tar.gz',revision],cwd=args.repository)
+    validate_webui_encoding(archive)
     template=subprocess.check_output(['git','show',revision+':bin/dst-install'],cwd=args.repository).decode('utf-8')
     product=json.loads(subprocess.check_output(['git','show',revision+':packaging/docker/release.json'],cwd=args.repository))
     result=package(template,archive,revision,product['version'])

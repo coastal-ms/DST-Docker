@@ -14,7 +14,7 @@ Register-DuneRoute -Method GET -Path '/api/commands' -Handler {
             section      = $c.Section   # original catalogue section, kept as a hint
             key          = $c.Key
             name         = $c.Name
-            label        = $(if ($dockerCommand -and $c.Name -eq 'update' -and $state.updateRecovery) { 'Recover server update' } elseif ($c.Label) { $c.Label } else { $c.Name })
+            label        = $(if ($dockerCommand -and $c.Name -eq 'update' -and $state.updateRecovery -and $state.operation.phase -ne 'running') { 'Recover server update' } elseif ($c.Label) { $c.Label } else { $c.Name })
             mode         = $(if($dockerCommand){'Docker'}else{$c.Mode})
             requires     = $(if($dockerCommand){'none'}else{$c.Requires})
             disabledWhen = $c.DisabledWhen
@@ -177,7 +177,12 @@ Register-DuneRoute -Method POST -Path '/api/commands/run/{name}' -Handler {
             if($name -in @('update','update-with-tanks')){
                 $allowOnline=$false
                 try{$allowOnline=($req.QueryString['force'] -in @('1','true','yes'))}catch{}
-                $reply=Start-DuneDockerFuncomUpdate -AllowOnline $allowOnline -Recover:([bool]$state.updateRecovery) -WithTanks:($name -eq 'update-with-tanks')
+                $requestId=[string]$body.requestId
+                if($requestId -and $requestId -cnotmatch '^[a-f0-9]{32}$'){
+                    Write-DuneError -Response $res -Status 400 -Message 'Invalid update request identity.'
+                    return
+                }
+                $reply=Start-DuneDockerFuncomUpdate -AllowOnline $allowOnline -Recover:([bool]$state.updateRecovery) -WithTanks:($name -eq 'update-with-tanks') -RequestId $requestId
                 if(-not $reply.ok){Write-DuneError -Response $res -Status 409 -Message $reply.error;return}
                 Write-DuneJson -Response $res -Body @{ok=$true;name=$name;mode='Docker';operationId=$reply.data.operation.id;started=(Get-Date).ToString('o')}
                 return

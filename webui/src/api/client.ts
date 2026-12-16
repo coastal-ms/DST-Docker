@@ -71,6 +71,7 @@ export class PlayerGuardCancelledError extends ApiError {}
 export async function api<T = unknown>(
   path: string,
   init: RequestInit = {},
+  { reconnectOnNetworkError = true } = {},
 ): Promise<T> {
   const token = getToken()
   const headers = new Headers(init.headers)
@@ -87,7 +88,7 @@ export async function api<T = unknown>(
     if (e instanceof DOMException && e.name === 'AbortError') throw e
     // Network-level failure (server restarting / listener down). Flag it so the
     // reconnect overlay can take over and recover, then surface the error.
-    reportNetworkError()
+    if (reconnectOnNetworkError) reportNetworkError()
     throw e
   }
   // Got an HTTP response — the listener is up. A 401 with a token we sent means

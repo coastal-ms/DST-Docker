@@ -77,6 +77,12 @@ def observe_stage(state, engine, assets=ASSETS):
                     failure = json.loads((assets / 'staged' / record['id'] / 'install-state.json').read_text())
                     if failure.get('error') in (MISSING_CONFIGURATION, MANIFEST_RECOVERY_FAILED):
                         message = failure['error']
+                    received = failure.get('receivedBuild', '')
+                    if (failure.get('state') == 'failed' and isinstance(received, str)
+                            and re.fullmatch(r'[0-9]{1,18}', received)
+                            and received != record['expectedBuild']):
+                        message = (f"Steam delivered build {received} instead of {record['expectedBuild']}. "
+                                   "Check for the latest server update and try again. The active installation was left unchanged.")
                 except (OSError, ValueError):
                     pass
                 record.update(phase='failed', error=message)

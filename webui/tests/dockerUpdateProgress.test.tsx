@@ -31,7 +31,7 @@ it('opens current output on demand and retains completed details after a page re
   expect(await screen.findByText('Download 75% complete')).toBeInTheDocument()
 })
 
-it('refreshes only while viewing a running update and stops after closing', async () => {
+it('refreshes a running update with or without expanded output', async () => {
   vi.useFakeTimers()
   render(<DockerUpdateProgress operation={{ id, phase: 'running' }} />)
   await vi.advanceTimersByTimeAsync(0)
@@ -44,7 +44,9 @@ it('refreshes only while viewing a running update and stops after closing', asyn
   await vi.advanceTimersByTimeAsync(0)
   const closed = vi.mocked(api).mock.calls.length
   await vi.advanceTimersByTimeAsync(6000)
-  expect(vi.mocked(api).mock.calls.length).toBe(closed)
+  const compactRefreshes = vi.mocked(api).mock.calls.slice(closed)
+  expect(compactRefreshes.length).toBeGreaterThan(0)
+  expect(compactRefreshes.every(([path]) => String(path).includes('output=0'))).toBe(true)
 })
 
 it('keeps failure output accessible and shows refresh errors', async () => {

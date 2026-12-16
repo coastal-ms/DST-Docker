@@ -71,6 +71,48 @@ class AssetUpdateTests(unittest.TestCase):
             self.assertEqual(result['phase'],'failed');self.assertEqual(result['error'],asset_updates.MANIFEST_RECOVERY_FAILED)
             self.assertNotIn('worldPlan',state)
 
+    def test_metadata_probe_uses_only_the_owned_helper_and_discards_its_container(self):
+        project = 'a' * 32
+        client = Engine()
+        with patch.object(client, 'request', side_effect=[
+            {'Id': 'sha256:verified', 'Config': {'Labels': {'io.dst.asset-installer': 'true'}}},
+            {'Id': 'probe-job'}, None,
+        ]) as request, patch.object(client, 'lifecycle'), patch.object(client, 'assert_owned', return_value={
+            'State': {'Status': 'exited', 'ExitCode': 0},
+        }), patch.object(client, 'iter_logs', return_value=[
+            b'2026-12-16T19:00:00Z {"appId":"4754530","publicBuild":"27415493"}\n',
+        ]):
+            self.assertEqual(client.probe_official_build(project), '27415493')
+        spec = request.call_args_list[1].args[2]
+        self.assertEqual(spec['Env'], ['DST_STEAM_BUILD_PROBE=1'])
+        self.assertNotIn('Mounts', spec['HostConfig'])
+        self.assertEqual(
+            spec['HostConfig']['Tmpfs']['/home/dst'],
+            'rw,exec,nosuid,nodev,size=512m,uid=10001,gid=10001',
+        )
+        self.assertEqual(request.call_args.args[:2], ('DELETE', '/containers/probe-job?force=true'))
+
+    def test_build_mismatch_explains_that_the_running_package_was_left_unchanged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stage = root / 'staged' / ('b' * 32)
+            stage.mkdir(parents=True)
+            (stage / 'install-state.json').write_text(json.dumps({
+                'state': 'failed', 'receivedBuild': '27415493',
+            }))
+            state = {'id': 'a' * 32, 'assetUpdate': {
+                'id': 'b' * 32, 'job': 'owned', 'phase': 'downloading', 'expectedBuild': '27262760',
+            }}
+            engine = Mock(spec=Engine)
+            engine.assert_owned.return_value = {
+                'Config': {'Labels': {'io.dst.stage': 'b' * 32}},
+                'State': {'Status': 'exited', 'ExitCode': 1},
+            }
+            result, _ = asset_updates.observe_stage(state, engine, root)
+            self.assertEqual(result['phase'], 'failed')
+            self.assertIn('27415493 instead of 27262760', result['error'])
+            self.assertIn('active installation was left unchanged', result['error'])
+
     def test_download_container_receives_only_owned_asset_storage_and_fixed_installer_identity(self):
         class Client(Engine):
             def request(self,method,path,body=None,**kwargs):

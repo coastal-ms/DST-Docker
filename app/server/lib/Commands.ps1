@@ -84,7 +84,10 @@ function Get-DuneCommandAvailability {
         [Parameter(Mandatory)][hashtable]$State
     )
     if ($State.hostingBackend -eq 'docker') {
-        if ($State.operation.phase -eq 'running') { return @{available=$false;reason='A server operation is running'} }
+        if ($State.operation.phase -eq 'running') {
+            $reason=if ($State.operation.action -in @('updates.apply','updates.recover')) {'A server update is already running. Follow its progress above.'} else {'A server operation is running'}
+            return @{available=$false;reason=$reason}
+        }
         if ($State.regisPending -and $Command.Name -notin @('stop','shutdown','logs-export','operator-logs-export')) { return @{available=$false;reason='Restore the pending Tank change in Server Settings first'} }
         if ($State.swapPending -and $Command.Name -notin @('stop','shutdown','logs-export','operator-logs-export')) { return @{available=$false;reason='Retry or restore the pending Memory Swap change first'} }
         if ($State.maintenance -and $Command.Name -notin @('logs-export','operator-logs-export') -and -not ($Command.Name -eq 'update' -and $State.updateRecovery)) { return @{available=$false;reason='Server maintenance recovery is active'} }

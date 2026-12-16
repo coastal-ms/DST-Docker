@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon'
 import { CollapsibleCard } from '../components/CollapsibleCard'
 import { useStatus } from '../hooks/useStatus'
 import { ScheduledRestarts } from './dashboard/ScheduledRestarts'
+import { DockerUpdateProgress } from './commands/DockerUpdateProgress'
 import { VmMemoryPressureBanner } from './dashboard/VmMemoryPressureBanner'
 import type { BgState, BgGameServer } from '../api/types'
 import { getLinks, type LinksResponse } from '../api/links'
@@ -182,7 +183,7 @@ function HeartbeatSensor({ servers, loading, state }: { servers: BgGameServer[];
 }
 
 export function Dashboard() {
-  const { status, forceRefresh, loading, error } = useStatus()
+  const { status, refresh, forceRefresh, loading, error } = useStatus()
   const navigate = useNavigate()
 
   const vm = status?.vm
@@ -291,6 +292,7 @@ export function Dashboard() {
       </div>}
 
       {!docker && <VmMemoryPressureBanner vmRunning={Boolean(vm?.running)} />}
+      {docker && <DockerUpdateProgress refreshKey={bgState} />}
 
       <section className="dashboard-summary card p-4 mb-4 flex flex-wrap items-center gap-x-8 gap-y-4">
         <div className="min-w-0 flex-1 basis-52">
@@ -493,7 +495,7 @@ export function Dashboard() {
       </section>
 
       <section className="mb-4">
-        <ScheduledRestarts />
+        <ScheduledRestarts onUpdateChecked={() => { void refresh() }} />
       </section>
 
       <section className="mb-4">

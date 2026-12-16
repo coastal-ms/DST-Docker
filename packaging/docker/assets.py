@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tarfile
+import tempfile
 import time
 import urllib.request
 import re
@@ -17,6 +18,12 @@ MANIFEST_RECOVERY_FAILED = "Steam still reports server package state 0x6 after t
 MAX_ATTEMPTS = 3
 MANIFEST_RETRY_SECONDS = 20
 STATE_0X6 = re.compile(r"\bApp\s+['\"]4754530['\"]\s+state\s+is\s+0x0*6\b", re.IGNORECASE)
+
+
+class UnexpectedBuild(ValueError):
+    def __init__(self, received_build):
+        super().__init__('Steam delivered a different build than the requested update. The running installation was left unchanged.')
+        self.received_build = received_build
 
 
 def write_state(state, root=ROOT, **fields):
@@ -71,6 +78,45 @@ def retry_message(log, message):
     print(message, flush=True)
 
 
+def prepare_steamcmd(steam):
+    if (steam / 'steamcmd.sh').exists():
+        return
+    archive = steam.parent / 'steamcmd_linux.tar.gz'
+    with urllib.request.urlopen(STEAM_URL, timeout=15) as response, archive.open('wb') as output:
+        while data := response.read(1024 * 1024):
+            output.write(data)
+    with tarfile.open(archive, 'r:gz') as package:
+        package.extractall(steam, filter='data')
+    archive.unlink()
+
+
+def public_build(output):
+    branches = re.search(r'(?m)^([ \t]*)"branches"[ \t]*\r?\n\1\{[ \t]*\r?\n(.*?)^\1\}', output, re.S | re.M)
+    if branches:
+        public = re.search(r'"public"\s*\{([^{}]*)\}', branches[2])
+        if public:
+            builds = re.findall(r'"buildid"\s*"([0-9]{1,18})"', public[1])
+            if len(builds) == 1 and int(builds[0]) > 0:
+                return builds[0]
+    raise ValueError('SteamCMD did not return a valid public self-host build.')
+
+
+def probe_public_build():
+    with tempfile.TemporaryDirectory(prefix='dst-steam-', dir='/home/dst') as work:
+        steam = Path(work) / 'steam'
+        steam.mkdir()
+        prepare_steamcmd(steam)
+        result = subprocess.run(
+            [str(steam / 'steamcmd.sh'), '+@ShutdownOnFailedCommand', '1',
+             '+@sSteamCmdForcePlatformType', 'linux', '+login', 'anonymous',
+             '+app_info_update', '1', '+app_info_print', APP_ID, '+quit'],
+            cwd=work, env={**os.environ, 'HOME': work},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding='utf-8', errors='replace', check=True, timeout=30,
+        )
+        return public_build(result.stdout)
+
+
 def install(root=ROOT, expected_build=None):
     if expected_build is not None and not re.fullmatch(r'[0-9]{1,18}', expected_build):
         raise ValueError('Invalid expected official package build.')
@@ -82,13 +128,7 @@ def install(root=ROOT, expected_build=None):
     log = root / 'steam-install.log'
     try:
         write_state('preparing', root)
-        if not (steam / 'steamcmd.sh').exists():
-            archive = root / 'steamcmd_linux.tar.gz'
-            with urllib.request.urlopen(STEAM_URL, timeout=30) as response, archive.open('wb') as output:
-                while data := response.read(1024 * 1024): output.write(data)
-            with tarfile.open(archive, 'r:gz') as package:
-                package.extractall(steam, filter='data')
-            archive.unlink()
+        prepare_steamcmd(steam)
         write_state('downloading', root, appId=APP_ID)
         command = [str(steam / 'steamcmd.sh'), '+@ShutdownOnFailedCommand', '1',
                    '+@NoPromptForPassword', '1', '+@sSteamCmdForcePlatformType', 'linux',
@@ -129,15 +169,21 @@ def install(root=ROOT, expected_build=None):
         images = package_inventory(server)
         version = installed_version(server / 'steamapps/appmanifest_4754530.acf')
         if expected_build is not None and version['installedBuild'] != expected_build:
-            raise ValueError('Steam delivered a different build than the requested update. The running installation was left unchanged.')
+            raise UnexpectedBuild(version['installedBuild'])
         write_state('downloaded', root, appId=APP_ID, installedBuild=version['installedBuild'], images=images)
         print('Official Linux server package downloaded and image inventory verified.', flush=True)
+    except UnexpectedBuild as error:
+        write_state('failed', root, error=str(error), receivedBuild=error.received_build)
+        raise
     except Exception as error:
         write_state('failed', root, error=str(error))
         raise
 
 
 def main():
+    if os.environ.get('DST_STEAM_BUILD_PROBE') == '1':
+        print(json.dumps({'appId': APP_ID, 'publicBuild': probe_public_build()}), flush=True)
+        return
     stage = os.environ.get('DST_ASSETS_STAGE_ID')
     if stage is None:
         install()

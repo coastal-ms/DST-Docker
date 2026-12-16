@@ -5,7 +5,7 @@ import tarfile
 import tempfile
 import unittest
 import pty,fcntl,termios,select,time,threading
-from build_installer import package
+from build_installer import package, validate_webui_encoding
 
 TEMPLATE=Path(__file__).parent.parent.parent/'bin/dst-install'
 # In the Docker test mount only this directory is provided separately.
@@ -22,6 +22,21 @@ def archive(extra=None,launcher=None,updater=None,desktop=None):
             entry=tarfile.TarInfo(name);entry.size=len(data);entry.mode=0o755 if name.startswith('bin/') else 0o644;target.addfile(entry,io.BytesIO(data))
         if extra:target.addfile(extra)
     return output.getvalue()
+
+class InstallerArchiveTests(unittest.TestCase):
+    def test_webui_source_must_be_valid_utf8_in_the_archive(self):
+        for contents in (b"Map's budget", b"Map\x92s budget"):
+            output = io.BytesIO()
+            entry = tarfile.TarInfo('webui/src/resources.tsx')
+            entry.size = len(contents)
+            with tarfile.open(fileobj=output, mode='w:gz') as target:
+                target.addfile(entry, io.BytesIO(contents))
+            if contents.isascii():
+                validate_webui_encoding(output.getvalue())
+            else:
+                with self.assertRaisesRegex(ValueError, 'webui/src/resources.tsx is not valid UTF-8'):
+                    validate_webui_encoding(output.getvalue())
+
 
 class InstallerTests(unittest.TestCase):
     def test_native_desktop_registration_runs_after_installation_activation(self):

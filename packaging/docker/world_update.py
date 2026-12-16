@@ -232,6 +232,9 @@ class NativeUpdate:
             plan=plan_world(self.s['id'],self.s['profile'],template,report,self.s['database'],self.s.get('mapMemoryOverrides'),self.s.get('memorySwap'))
             if with_tanks:self.validate_tank_plan(plan)
             if any(int(name[5:]) not in {r['partition'] for r in plan['games']} for name in self.s['services'] if name.startswith('game-')):raise ValueError('An installed map was removed from this package; review its saved data before updating.')
+            if self.s.get('desiredState') == 'running':
+                self.m.check_update_start_capacity(self.s, self.e, plan)
+                self.m.prepare_settings_service(self.s, self.e)
             status=self.m.public_state(self.s,self.e)
             if not allow_online and any(r.get('players')!=0 for r in status['services'] if r['component'].startswith('game-') and r['state']=='running'):raise ValueError('Players connected or occupancy became unknown while staging. Review the update again.')
             keys=('worldPlan','profile','services','connections','mapTargets','manualPins','classicAutomaticMaps','partitionPlan')
@@ -247,10 +250,10 @@ class NativeUpdate:
             self.s['partitionPlan']={'sha256':template['sha256'],'rows':template['partitions']};self.m.save(self.s)
             self.prepare_generation(template,plan)
             if previous['desiredState']=='running':
-                self.phase('checking-maps');self.m.start_services(self.s,self.e,publish_gateway=False);self.ready(False)
+                self.phase('checking-maps');self.m.start_services(self.s,self.e,publish_gateway=False,staged=True);self.ready(False)
             self.phase('committing');service_generations.commit_generation(self.s,self.m.save)
             self.phase('publishing',committed=True)
-            if previous['desiredState']=='running':self.m.start_services(self.s,self.e);self.ready(True)
+            if previous['desiredState']=='running':self.m.publish_prepared_gateway(self.s,self.e);self.ready(True)
             self.s['assetUpdate']['phase']='applied';self.maintenance(False);self.phase('completed',finishedAt=time.time())
             return {'updated':True,'build':build,'running':previous['desiredState']=='running'}
         except Exception as error:
@@ -297,8 +300,11 @@ class NativeUpdate:
             if key!='desiredState':self.s[key]=copy.deepcopy(value)
         self.s['desiredState']='stopped';self.m.save(self.s)
         if self.run.get('schemaMayHaveChanged'):
-            if self.s.get('restore',{}).get('keepMaintenance') and self.s['restore']['phase'] in {'restoring','recovering','recovery-required'}:
+            restore = self.s.get('restore') or {}
+            same_backup = restore.get('keepMaintenance') and restore.get('backupId') == self.run['backupId']
+            if same_backup and restore['phase'] in {'restoring','recovering','recovery-required'}:
                 self.m.finish_restore(self.s,self.e)
-            else:self.m.restore_backup(self.s,self.e,self.run['backupId'],'RESTORE',keep_maintenance=True)
-        if previous['desiredState']=='running':self.m.start_services(self.s,self.e,publish_gateway=False);self.ready(False);self.m.start_services(self.s,self.e);self.ready(True)
+            elif not (same_backup and restore['phase'] == 'completed' and (restore.get('report') or {}).get('ok') is True):
+                self.m.restore_backup(self.s,self.e,self.run['backupId'],'RESTORE',keep_maintenance=True)
+        if previous['desiredState']=='running':self.m.start_services(self.s,self.e,publish_gateway=False,staged=True);self.ready(False);self.m.publish_prepared_gateway(self.s,self.e);self.ready(True)
         self.maintenance(False);self.s['assetUpdate']['phase']='rolled-back';self.phase('rolled-back',finishedAt=time.time())

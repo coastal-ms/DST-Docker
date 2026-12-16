@@ -4,6 +4,7 @@ import { api } from '../api/client'
 type Options = {
   intervalMs?: number
   enabled?: boolean
+  reconnectOnNetworkError?: boolean
 }
 
 export type AsyncState<T> = {
@@ -15,7 +16,7 @@ export type AsyncState<T> = {
 }
 
 export function useApi<T>(path: string, opts: Options = {}): AsyncState<T> {
-  const { intervalMs = 0, enabled = true } = opts
+  const { intervalMs = 0, enabled = true, reconnectOnNetworkError = true } = opts
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
@@ -38,7 +39,9 @@ export function useApi<T>(path: string, opts: Options = {}): AsyncState<T> {
       lastFetchRef.current = Date.now()
       setLoading(true)
       try {
-        const out = await api<T>(path)
+        const out = reconnectOnNetworkError
+          ? await api<T>(path)
+          : await api<T>(path, {}, { reconnectOnNetworkError: false })
         if (mountedRef.current && enabledRef.current && pathRef.current === key &&
             requestVersionRef.current === requestVersion) {
           setData(out)
@@ -59,7 +62,7 @@ export function useApi<T>(path: string, opts: Options = {}): AsyncState<T> {
     } finally {
       if (inFlightRef.current?.promise === request) inFlightRef.current = null
     }
-  }, [path, enabled])
+  }, [path, enabled, reconnectOnNetworkError])
 
   useEffect(() => {
     mountedRef.current = true

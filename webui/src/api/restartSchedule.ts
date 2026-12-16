@@ -35,8 +35,8 @@ export interface FuncomUpdateResult {
   message: string
 }
 
-export function getRestartSchedule() {
-  return api<RestartSchedule>('/api/restart-schedule')
+export function getRestartSchedule(signal?: AbortSignal) {
+  return api<RestartSchedule>('/api/restart-schedule', { signal }, { reconnectOnNetworkError: !signal })
 }
 
 export function saveRestartSchedule(body: {
@@ -59,10 +59,10 @@ export function saveRestartSchedule(body: {
   })
 }
 
-export function checkFuncomUpdate() {
+export function checkFuncomUpdate(reconnectOnNetworkError = true) {
   return api<FuncomUpdateResult>('/api/restart-schedule/check-update', {
     method: 'POST',
-  })
+  }, { reconnectOnNetworkError })
 }
 
 export function testDiscordWebhook() {
