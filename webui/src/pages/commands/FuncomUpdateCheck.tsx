@@ -76,14 +76,18 @@ export function FuncomUpdateCheck({ disabled, onChecked }: { disabled: boolean; 
   }
 
   return (
-    <div>
+    <>
+      {(failure || result || waitingAfter !== null) && (
+        <div className="basis-full min-w-0 wrap-anywhere text-xs">
+          {failure && <p role="alert" className="text-danger">{failure}</p>}
+          {result && <p role="status" className={result.available ? 'text-warning' : 'text-success'}>{result.message}</p>}
+          {waitingAfter !== null && <p role="status" className="text-text-muted">Waiting for the saved update check result.</p>}
+        </div>
+      )}
       <button type="button" className="btn-secondary" disabled={disabled || checking} onClick={() => { void runCheck() }}>
         <Icon name="RefreshCw" size={14} className={checking ? 'animate-spin' : ''} />
         {checking ? 'Checking…' : 'Check for server update'}
       </button>
-      {failure && <p role="alert" className="mt-1 text-xs text-danger">{failure}</p>}
-      {result && <p role="status" className={'mt-1 text-xs ' + (result.available ? 'text-warning' : 'text-success')}>{result.message}</p>}
-      {waitingAfter !== null && <p role="status" className="mt-1 text-xs text-text-muted">Waiting for the saved update check result.</p>}
-    </div>
+    </>
   )
 }

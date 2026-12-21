@@ -670,6 +670,7 @@ export function Commands() {
   // commands render (see `grouped`), and layout editing — drag/reorder, rename,
   // reset — is disabled so a remote user can't rearrange the host's layout.
   const readOnly = docker ? portalRole !== 'owner' : !isLocalViewer()
+  const showUpdateCheck = updatesOnly && docker && portalRole === 'owner'
   const pageLinks = getVisibleCommandPageLinks(isLocalViewer() && !docker)
   const showWorkbench = updatesOnly || Boolean(requestedCategory) || (commandDeck && (readOnly || !editingLayout))
   const tasks = SECTION_INDICES.flatMap<CommandTask>(idx => [
@@ -700,8 +701,8 @@ export function Commands() {
           ? 'Choose a category to see related controls.'
           : docker ? 'Manage the battlegroup, server updates and container logs.' : 'VM and battlegroup actions.'}
         actions={
-          <div className={commandDeck ? 'flex flex-wrap items-center gap-2' : 'flex items-center gap-2'}>
-            {updatesOnly && docker && portalRole === 'owner' && <FuncomUpdateCheck disabled={updateBusy} onChecked={forceRefresh} />}
+          <div className={commandDeck || showUpdateCheck ? 'flex flex-wrap items-center gap-2' : 'flex items-center gap-2'}>
+            {showUpdateCheck && <FuncomUpdateCheck disabled={updateBusy} onChecked={forceRefresh} />}
             {(updatesOnly || requestedCategory) && <Link to="/commands" className="btn-secondary">All commands</Link>}
             {savingLayout && (
               <span className="text-xs text-text-dim flex items-center gap-1">

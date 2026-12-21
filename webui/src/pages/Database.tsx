@@ -1767,7 +1767,7 @@ function BackupScheduleCard({ vmRunning, showToast }: BackupScheduleCardProps) {
                       <div className="flex items-center gap-2 justify-end">
                         {docker && <button type="button" className="text-info disabled:opacity-40 whitespace-nowrap" disabled={!!transferring || deleting || ['preparing', 'running'].includes(f.verificationPhase || '')}
                           title={f.verificationError || 'Rehearse restore into a separate temporary database; the current world is preserved'} onClick={() => void handleVerify(f.path)}>
-                          {transferring === 'verify:' + f.path || ['preparing', 'running'].includes(f.verificationPhase || '') ? 'Verifying…' : f.verificationPhase === 'completed' ? 'Verified · Verify again' : 'Verify restore'}
+                          {transferring === 'verify:' + f.path || ['preparing', 'running'].includes(f.verificationPhase || '') ? 'Verifying…' : f.verificationPhase === 'completed' ? 'Archive verified · Verify again' : 'Verify restore'}
                         </button>}
                         <button
                           type="button"

@@ -168,6 +168,7 @@ class WorkerTests(unittest.TestCase):
         name = 'sh-coastal-abcdef-20261109-090100.backup'
         self.assertEqual(state['restore']['beforeName'], name)
         self.assertEqual(engine.create_restore_job.call_args.args[-2], name)
+        self.assertTrue(engine.create_restore_job.call_args.kwargs['update_staged_schema'])
 
     def test_stopped_database_does_not_start_any_container_or_consume_the_slot(self):
         state=self.state();engine=Mock(spec=manager.Engine)
