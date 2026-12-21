@@ -9,8 +9,8 @@ export function canAccessCommand(
   docker = false,
 ) {
   if (role === 'player') return false
-  if (docker && role === 'owner' && ['start', 'stop', 'restart', 'apply-inis', 'update', 'logs-export', 'operator-logs-export', 'edit', 'edit-advanced', 'edit-transfer-rules'].includes(commandName)) return true
-  return (localViewer && !docker) ||
+  if (docker) return role === 'owner'
+  return localViewer ||
     REMOTE_ALLOWED.has(commandName) ||
     ((role === 'owner' || role === 'admin') && ['update', 'update-with-tanks'].includes(commandName))
 }

@@ -95,7 +95,8 @@ Describe 'Docker command account boundary' {
     }
     AfterEach { $env:DST_HOSTING_BACKEND=$script:savedBackend }
     It 'denies localhost Admin <name> before inspecting or changing server state' -ForEach @(
-        @{name='stop'},@{name='logs-export'},@{name='operator-logs-export'},@{name='edit'},@{name='edit-advanced'},@{name='edit-transfer-rules'}
+        @{name='stop'},@{name='logs-export'},@{name='operator-logs-export'},@{name='edit'},@{name='edit-advanced'},@{name='edit-transfer-rules'},
+        @{name='start'},@{name='restart'},@{name='apply-inis'},@{name='update'},@{name='update-with-tanks'}
     ) {
         & $script:runCommandHandler $null $null @{name=$name;portalAccountRole='admin'} @{}
         $script:commandStatus | Should -Be 403
@@ -103,7 +104,7 @@ Describe 'Docker command account boundary' {
     }
     It 'retains allowed <role> <name> commands through normal availability checks' -ForEach @(
         @{role='owner';name='stop'},@{role='owner';name='logs-export'},@{role='owner';name='operator-logs-export'},@{role='owner';name='edit'},@{role='owner';name='edit-advanced'},@{role='owner';name='edit-transfer-rules'},
-        @{role='admin';name='start'},@{role='admin';name='restart'},@{role='admin';name='apply-inis'},@{role='admin';name='update'}
+        @{role='owner';name='start'},@{role='owner';name='restart'},@{role='owner';name='apply-inis'},@{role='owner';name='update'},@{role='owner';name='update-with-tanks'}
     ) {
         Mock Get-DuneCurrentState { @{} }
         Mock Get-DuneCommandAvailability { @{available=$false;reason='Isolated availability guard'} }

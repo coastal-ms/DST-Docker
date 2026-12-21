@@ -10,7 +10,7 @@ try {
     $null = New-Item -ItemType Directory -Path (Join-Path $fixtureServer 'lib') -Force
     $null = New-Item -ItemType Directory -Path (Join-Path $fixtureServer 'routes') -Force
     Copy-Item -LiteralPath (Join-Path $repo 'app\server\HttpServer.ps1') -Destination $fixtureServer
-    foreach ($name in @('RemoteIdentity','PortalAuth','RequestPrincipal','Capabilities','PlayerAccess','ApiContract','PlatformRuntime')) {
+    foreach ($name in @('RemoteIdentity','PortalAuth','RequestPrincipal','Capabilities','PlayerAccess','ApiContract','PlatformRuntime','StaticAssets')) {
         Copy-Item -LiteralPath (Join-Path $repo "app\server\lib\$name.ps1") -Destination (Join-Path $fixtureServer 'lib')
     }
     $fixtureText = @'

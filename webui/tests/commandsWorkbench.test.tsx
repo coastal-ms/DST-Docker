@@ -410,18 +410,32 @@ describe('Contextual Commands workbench', () => {
     expect(api).toHaveBeenCalledExactlyOnceWith('/api/commands/run/restart', { method: 'POST' })
   })
 
-  it('keeps Docker localhost Admin command and layout access limited to the account role', () => {
+  it('keeps Docker server commands and layout controls away from localhost Admins', () => {
     vi.stubEnv('VITE_DST_EDITION', 'docker')
     state.local = true
     state.role = 'admin'
-    render(<Commands />)
+    const view = render(<Commands />)
     expect(screen.queryByRole('button', { name: 'Custom layout' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reset layout' })).not.toBeInTheDocument()
-    expect(screen.queryByText('Stop battlegroup')).not.toBeInTheDocument()
-    expect(screen.queryByText('Delete VM')).not.toBeInTheDocument()
-    expect(screen.getByText('Restart battlegroup')).toBeInTheDocument()
+    for (const label of ['Stop battlegroup', 'Delete VM', 'Restart battlegroup']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument()
+    }
+    state.search = '?task=updates'
+    view.rerender(<Commands />)
+    expect(screen.queryByRole('button', { name: 'Check for server update' })).not.toBeInTheDocument()
     expect(api).not.toHaveBeenCalled()
   })
+
+  it('offers Docker Owners a manual check alongside the update command', () => {
+    vi.stubEnv('VITE_DST_EDITION', 'docker')
+    state.local = false
+    state.role = 'owner'
+    state.search = '?task=updates'
+    render(<Commands />)
+    expect(screen.getByRole('button', { name: 'Check for server update' })).toBeEnabled()
+    expect(screen.getByText('Update server')).toBeInTheDocument()
+  })
+
   it('shows Docker owner controls by IP with native sections and no VM wording', () => {
     vi.stubEnv('VITE_DST_EDITION', 'docker')
     localStorage.removeItem(COMMAND_DECK_KEY)

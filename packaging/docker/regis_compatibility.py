@@ -6,7 +6,7 @@ from datetime import datetime
 
 from core_services import game_spec
 from regis_artifacts import Builder, accepted_source, inspect_compatibility_image
-from regis_job import OVERLAY, OVERLAY_HASHES
+from regis_job import OVERLAY, overlay_hashes
 import service_generations
 
 
@@ -91,7 +91,7 @@ def support(state, engine):
     heartbeats = engine.game_heartbeats(director['id'], state['id'])
     recipe, _ = accepted_source(engine, state['worldPlan']['images']['game']['image'])
     expected = {'/home/dune/server/DuneSandbox/Binaries/Linux/DuneSandboxServer-Linux-Shipping': recipe['patchedExecutableSha256']}
-    expected.update({'/home/dune/server/DuneSandbox/Content/Paks/' + OVERLAY + '.' + ext: value for ext, value in OVERLAY_HASHES.items()})
+    expected.update({'/home/dune/server/DuneSandbox/Content/Paks/' + OVERLAY + '.' + ext: value for ext, value in overlay_hashes(recipe).items()})
     running = 0
     for component in hagga_components(state):
         identifier = state['services'][component]['id']
