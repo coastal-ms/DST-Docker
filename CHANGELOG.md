@@ -1,5 +1,12 @@
 # DST Docker changelog
 
+## [1.1.13]
+
+- Support optional Regis Tanks on Funcom Linux server build 2207598 in Dune: Awakening 1.6.05.1.
+- Check for and apply Funcom server updates from Server updates. Automatic updates during scheduled restarts remain available.
+- Reserve start, stop, restart, and update controls for Owners. Admins retain player management and Players retain access to their own character.
+- Refresh the item catalog and remove obsolete Chromium vehicle kits.
+
 ## [1.1.12] - 2026-12-16
 
 ### Fixed
