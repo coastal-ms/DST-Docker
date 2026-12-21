@@ -17,14 +17,14 @@ it('prepares HTTPS on the selected host address without enabling it',async()=>{
 })
 it('offers public certificate download before the explicit trust-and-enable step',async()=>{
  vi.mocked(api).mockResolvedValue(prepared)
- render(<DockerHttpsCard />)
+ await act(async()=>{render(<DockerHttpsCard />)})
  expect(await screen.findByRole('link',{name:'Download certificate'})).toHaveAttribute('href','/api/docker/https/certificate')
  const enable=screen.getByRole('button',{name:'Enable HTTPS'})
  expect(enable).toBeDisabled()
  fireEvent.click(screen.getByRole('checkbox',{name:'I have trusted this certificate on this device.'}))
  expect(enable).toBeEnabled();fireEvent.click(enable)
  await waitFor(()=>expect(api).toHaveBeenLastCalledWith('/api/docker/https',{method:'POST',body:JSON.stringify({action:'enable',sha256:prepared.sha256})}))
- expect(screen.getByRole('link',{name:'Open HTTPS portal'})).toHaveAttribute('href',prepared.url+'/settings')
+ expect(await screen.findByRole('link',{name:'Open HTTPS portal'})).toHaveAttribute('href',prepared.url+'/settings')
 })
 it('resets device trust confirmation when the prepared CA identity changes',async()=>{
  vi.useFakeTimers();vi.mocked(api).mockResolvedValue(prepared)

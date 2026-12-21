@@ -25,6 +25,7 @@ import { DockerDirectorSettings, type DirectorSettings } from './commands/Docker
 import { DockerDirectorYaml, type DirectorYaml } from './commands/DockerDirectorYaml'
 import { DockerHostControls } from './commands/DockerHostControls'
 import { DockerUpdateProgress } from './commands/DockerUpdateProgress'
+import { FuncomUpdateCheck } from './commands/FuncomUpdateCheck'
 import { PageHeader } from '../components/PageHeader'
 import { Icon } from '../components/Icon'
 import { CommandCategoryPages } from './commands/CommandCategoryPages'
@@ -393,6 +394,7 @@ export function Commands() {
   const [startingUpdate, setStartingUpdate] = useState(false)
   const launchingUpdate = useRef(false)
   const [submittedUpdate, setSubmittedUpdate] = useState<DockerServerOperation>()
+  const refreshCommands = cmdsState.refresh
   const currentOperation = cmdsState.data?.state.operation
   const serverOperation = submittedUpdate && currentOperation?.id !== submittedUpdate.id
     ? submittedUpdate : currentOperation
@@ -403,9 +405,9 @@ export function Commands() {
   const updateBusy = startingUpdate || (updating && serverOperation?.phase === 'running')
   useEffect(() => {
     if (!updating || serverOperation?.phase !== 'running') return
-    const timer = window.setInterval(() => { void cmdsState.refresh() }, 3000)
+    const timer = window.setInterval(() => { void refreshCommands() }, 3000)
     return () => window.clearInterval(timer)
-  }, [updating, serverOperation?.phase, cmdsState.refresh])
+  }, [updating, serverOperation?.phase, refreshCommands])
 
   // Local optimistic copy of the layout. When non-null, this overrides the
   // server data — that way drags and renames are reflected instantly and don't
@@ -699,6 +701,7 @@ export function Commands() {
           : docker ? 'Manage the battlegroup, server updates and container logs.' : 'VM and battlegroup actions.'}
         actions={
           <div className={commandDeck ? 'flex flex-wrap items-center gap-2' : 'flex items-center gap-2'}>
+            {updatesOnly && docker && portalRole === 'owner' && <FuncomUpdateCheck disabled={updateBusy} onChecked={forceRefresh} />}
             {(updatesOnly || requestedCategory) && <Link to="/commands" className="btn-secondary">All commands</Link>}
             {savingLayout && (
               <span className="text-xs text-text-dim flex items-center gap-1">

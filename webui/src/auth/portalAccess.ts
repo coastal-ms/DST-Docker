@@ -12,7 +12,7 @@ export function resolvePortalAccess(
   return {
     isPlayer: accountLoginEnabled && role === 'player',
     canAccessOwnerSurfaces: (localViewer && !dockerEdition) || !accountLoginEnabled || role === 'owner',
-    canAccessServerUpdates: role !== 'player' && (localViewer || role === 'owner' || role === 'admin'),
+    canAccessServerUpdates: dockerEdition ? role === 'owner' : role !== 'player' && (localViewer || role === 'owner' || role === 'admin'),
     canAccessSetup: dockerEdition ? (!accountLoginEnabled || role === 'owner') : localViewer,
   }
 }

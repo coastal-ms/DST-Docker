@@ -183,7 +183,7 @@ function HeartbeatSensor({ servers, loading, state }: { servers: BgGameServer[];
 }
 
 export function Dashboard() {
-  const { status, refresh, forceRefresh, loading, error } = useStatus()
+  const { status, forceRefresh, loading, error } = useStatus()
   const navigate = useNavigate()
 
   const vm = status?.vm
@@ -495,7 +495,7 @@ export function Dashboard() {
       </section>
 
       <section className="mb-4">
-        <ScheduledRestarts onUpdateChecked={() => { void refresh() }} />
+        <ScheduledRestarts />
       </section>
 
       <section className="mb-4">

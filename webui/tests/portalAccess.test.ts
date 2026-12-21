@@ -81,6 +81,17 @@ describe('Browser Portal role access', () => {
     expect(canAccessCommand('update-with-tanks', false, null)).toBe(false)
     expect(canAccessCommand('restart', false, 'admin')).toBe(true)
   })
+  it('limits Docker updates and restarts to owners, including on the host', () => {
+    for (const local of [true, false]) {
+      for (const role of ['owner', 'admin', 'player', null] as const) {
+        expect(resolvePortalAccess(local, true, role, true).canAccessServerUpdates).toBe(role === 'owner')
+        for (const command of ['start', 'restart', 'update', 'update-with-tanks']) {
+          expect(canAccessCommand(command, local, role, true)).toBe(role === 'owner')
+        }
+      }
+    }
+  })
+
   it('allows authenticated Docker Owners to stop the battlegroup and export logs by IP', () => {
     for (const command of ['stop', 'logs-export', 'operator-logs-export', 'edit', 'edit-advanced']) {
       expect(canAccessCommand(command, false, 'owner', true)).toBe(true)

@@ -133,7 +133,8 @@ Describe 'HTTP local-only request enforcement' {
 
     It 'uses account-scoped Docker commands and the full local detector elsewhere' {
         $routes = Get-Content (Join-Path (Get-DstRepoRoot) 'app\server\routes\Commands.ps1') -Raw
-        $routes | Should -Match '\$isRemote = \$env:DST_HOSTING_BACKEND -eq ''docker'' -or -not \(Test-DuneLocalOnlyRequest -Request \$req\)'
+        $routes | Should -Match '\$isDocker -and \$portalRole -ne ''owner'''
+        $routes | Should -Match '\$isRemote = -not \$isDocker -and -not \(Test-DuneLocalOnlyRequest -Request \$req\)'
         $routes | Should -Not -Match '\$isTunneled'
         $ast = [Management.Automation.Language.Parser]::ParseInput($routes, [ref]$null, [ref]$null)
         $updateRule = $ast.Find({ param($node)

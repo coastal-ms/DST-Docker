@@ -117,16 +117,17 @@ Register-DuneRoute -Method POST -Path '/api/commands/run/{name}' -Handler {
         return
     }
 
-    # Docker always uses account permissions, including direct loopback requests.
-    # Windows retains its host-local allowance. Keep the remote command list
-    # in sync with the Commands page's REMOTE_ALLOWED set.
-    $remoteAllowedCommands = @('startup', 'start', 'restart', 'start-vm', 'reboot', 'apply-inis')
-    $isRemote = $env:DST_HOSTING_BACKEND -eq 'docker' -or -not (Test-DuneLocalOnlyRequest -Request $req)
+    # Docker commands control the server and require an Owner account on every interface.
+    $isDocker = $env:DST_HOSTING_BACKEND -eq 'docker'
     $portalRole = [string]$routeParams.portalAccountRole
+    if ($isDocker -and $portalRole -ne 'owner') {
+        Write-DuneError -Response $res -Status 403 -Message 'Owner access required.'
+        return
+    }
+    $remoteAllowedCommands = @('startup', 'start', 'restart', 'start-vm', 'reboot', 'apply-inis')
+    $isRemote = -not $isDocker -and -not (Test-DuneLocalOnlyRequest -Request $req)
     $authorizedUpdate = ($portalRole -in @('owner','admin') -and $name -in @('update','update-with-tanks'))
-    $dockerOwnerCommand=($env:DST_HOSTING_BACKEND -eq 'docker' -and $portalRole -eq 'owner' -and
-        $name -in @('start','stop','restart','apply-inis','update','logs-export','operator-logs-export','edit','edit-advanced','edit-transfer-rules'))
-    if ($isRemote -and ($name -notin $remoteAllowedCommands) -and -not $authorizedUpdate -and -not $dockerOwnerCommand) {
+    if ($isRemote -and ($name -notin $remoteAllowedCommands) -and -not $authorizedUpdate) {
         Write-DuneError -Response $res -Status 403 -Message "Command '$name' is not available remotely."
         return
     }

@@ -31,7 +31,7 @@ export type NavItem = {
   // but are hidden from delegated remote Admin accounts. The API must enforce
   // the same boundary; this is only the navigation half.
   ownerOnly?: boolean
-  // Server updates are available on the host and to remote Owner/Admin accounts.
+  // The edition and portal account determine access to server updates.
   serverUpdatesOnly?: boolean
   windowsOnly?: boolean
   workspaceId?: string

@@ -192,13 +192,15 @@ class RegisCompatibilityTests(unittest.TestCase):
         self.engine.containers['old-game-1']['State'] = {'Status': 'running', 'StartedAt': '1970-01-01T00:01:40Z'}
         self.engine.game_heartbeats = Mock(return_value={1: {'ready': True, 'observedAt': 99}})
         self.engine.exec_internal = Mock(return_value='')
-        with patch.object(regis, 'inspect_compatibility_image', return_value={'Id': IMAGE}), patch.object(regis, 'accepted_source', return_value=({'build': '2173753', 'patchedExecutableSha256': 'c' * 64}, {})):
+        package_hashes = {'pak': 'd' * 64, 'ucas': 'e' * 64, 'utoc': 'f' * 64}
+        recipe = {'build': '2207598', 'patchedExecutableSha256': 'c' * 64, 'packageHashes': package_hashes}
+        with patch.object(regis, 'inspect_compatibility_image', return_value={'Id': IMAGE}), patch.object(regis, 'accepted_source', return_value=(recipe, {})):
             self.assertFalse(regis.support(self.state, self.engine)['enabled'])
             self.engine.exec_internal.assert_not_called()
             self.engine.game_heartbeats.return_value[1]['observedAt'] = 101
             self.assertFalse(regis.support(self.state, self.engine)['enabled'])
             expected = {'/home/dune/server/DuneSandbox/Binaries/Linux/DuneSandboxServer-Linux-Shipping': 'c' * 64}
-            expected.update({'/home/dune/server/DuneSandbox/Content/Paks/' + regis.OVERLAY + '.' + ext: value for ext, value in regis.OVERLAY_HASHES.items()})
+            expected.update({'/home/dune/server/DuneSandbox/Content/Paks/' + regis.OVERLAY + '.' + ext: value for ext, value in package_hashes.items()})
             self.engine.exec_internal.return_value = '\n'.join(sha + '  ' + path for path, sha in expected.items())
             self.assertTrue(regis.support(self.state, self.engine)['enabled'])
 
