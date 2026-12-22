@@ -1,5 +1,10 @@
 # DST Docker changelog
 
+## [1.1.14]
+
+- Restore older world backups using the installed game version before starting maps.
+- Keep the Server updates buttons aligned when the update check returns a result.
+
 ## [1.1.13]
 
 - Support optional Regis Tanks on Funcom Linux server build 2207598 in Dune: Awakening 1.6.05.1.

@@ -279,7 +279,8 @@ class Engine:
                 'RestartPolicy':{'Name':'no'},'LogConfig':{'Type':'json-file','Config':{'max-size':'2m','max-file':'2'}}}})['Id']
 
     def create_restore_job(self,project,image,network,state_volume,backup_volume,script,operation,target,name,expected_sha,
-                           before_name,expected_counts,qualification=False,fault='',mode='restore',recovery=None):
+                           before_name,expected_counts,qualification=False,fault='',mode='restore',recovery=None,
+                           update_staged_schema=False):
         if not re.fullmatch(r'[a-f0-9]{32}',project) or not re.fullmatch(r'[a-f0-9]{32}',operation):raise ValueError('Invalid restore identity.')
         if not re.fullmatch(r'registry\.funcom\.com/funcom/self-hosting/seabass-server-db-utils:[A-Za-z0-9_.-]+',image):
             raise ValueError('Restore tools must come from the official package.')
@@ -288,6 +289,8 @@ class Engine:
             raise ValueError('Invalid restore target scope.')
         if mode not in {'restore','recover'} or fault not in {'','before-promotion','after-promotion','kill-after-promotion'} or fault and not qualification:
             raise ValueError('Invalid internal restore mode.')
+        if type(update_staged_schema) is not bool or update_staged_schema and mode!='restore':
+            raise ValueError('Invalid staged schema update mode.')
         if not all(isinstance(value,str) and re.fullmatch(r'(?:backup-[0-9]+-[a-f0-9]{8}\.(?:backup|dump)|sh-[a-z0-9][a-z0-9-]{0,52}-[a-z]{6}-[0-9]{8}-[0-9]{6}\.backup)',value) for value in [name,before_name]):
             raise ValueError('Invalid restore backup name.')
         if not isinstance(expected_sha,str) or not re.fullmatch(r'[a-f0-9]{64}',expected_sha):raise ValueError('Invalid restore checksum.')
@@ -298,6 +301,7 @@ class Engine:
                      'DST_BEFORE_BACKUP_NAME='+before_name,'DST_EXPECTED_COUNTS='+json.dumps(expected_counts),
                      'DST_RESTORE_MODE='+mode]
         if qualification:environment.append('DST_QUALIFICATION=1')
+        if update_staged_schema:environment.append('DST_UPDATE_STAGED_SCHEMA=1')
         if fault:environment.append('DST_RESTORE_FAULT='+fault)
         if mode=='recover':
             if not isinstance(recovery,dict) or any(type(recovery.get(key)) is not int or recovery[key]<=0 for key in ['originalOid','stageOid']):

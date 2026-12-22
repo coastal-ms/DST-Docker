@@ -34,7 +34,7 @@ export default function DockerRestoreDialog({ onClose, onComplete }: { onClose: 
         if (!current.ok || !current.data) throw new Error(current.error || 'Could not read restore progress.')
         const operation = current.data.operation
         const phase = current.data.restore?.phase
-        setProgress(phase === 'stopping' ? 'Stopping servers…' : phase === 'preparing' ? 'Preparing restore…' : phase === 'completed' ? 'Starting servers…' : 'Restoring database…')
+        setProgress(phase === 'stopping' ? 'Stopping servers…' : phase === 'preparing' ? 'Preparing restore…' : phase === 'completed' ? 'Starting servers…' : 'Restoring database and checking game schema…')
         if (operation?.id === operationId && operation.phase === 'failed') throw new Error(operation.error || 'Restore failed.')
         if (operation?.id === operationId && operation.phase === 'completed') { onComplete(); return }
       }

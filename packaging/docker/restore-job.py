@@ -47,6 +47,22 @@ def counts(name):
     return json.loads(sql(name,"SELECT json_build_object('duneTables',(SELECT count(*) FROM information_schema.tables WHERE table_schema='dune' AND table_type='BASE TABLE'),'duneViews',(SELECT count(*) FROM information_schema.views WHERE table_schema='dune'),'partitions',(SELECT count(*) FROM dune.world_partition),'players',(SELECT count(*) FROM dune.player_state))"))
 
 
+def update_staged_schema(stage, host):
+    # The stage name comes from the operation ID, never from the uploaded file.
+    # Use the updater bundled with the destination's installed game package.
+    password=Path('/run/dst/dune-app.password').read_text()
+    sql('postgres','ALTER ROLE dune SUPERUSER')
+    try:
+        run(sys.executable,'/root/PSQL/updatedb.py','--host',host+':5432',
+            '--project-database',stage,'--project-user','dune','--project-password',password,
+            '--admin-user','postgres','--admin-password',os.environ['PGPASSWORD'],
+            '--admin-database','postgres','--postgres-installation','/usr','--unattended','--no-backup')
+    except RuntimeError as error:
+        raise RuntimeError('The installed game build could not update the staged backup database. The active world was preserved.') from error
+    finally:
+        sql('postgres','ALTER ROLE dune NOSUPERUSER')
+
+
 def fence(*names):
     for name in names:sql('postgres','ALTER DATABASE '+name+' WITH ALLOW_CONNECTIONS false')
     literals=','.join("'"+name+"'" for name in names)
@@ -121,7 +137,18 @@ def main():
         if accessible!=restored['players']:raise ValueError('The application role could not verify the staged character data.')
         if sql('postgres',"SELECT rolsuper FROM pg_roles WHERE rolname='dune'")!='f':raise ValueError('The application role has unexpected privileges.')
         if digest(source)!=expected:raise ValueError('The selected backup changed during restore verification.')
-        result['restored']=restored;checkpoint(result,'stage-verified')
+        result['restored']=restored
+        if os.environ.get('DST_UPDATE_STAGED_SCHEMA')=='1':
+            checkpoint(result,'updating-staged-schema')
+            update_staged_schema(stage,host)
+            migrated=counts(stage)
+            if any(migrated[key]!=restored[key] for key in ('players','partitions')):
+                raise ValueError('The staged game update changed the player or partition count. The active world was preserved.')
+            if int(sql(stage,'SET ROLE dune; SELECT count(*) FROM dune.player_state').splitlines()[-1])!=migrated['players']:
+                raise ValueError('The game account could not read the updated staging database.')
+            result['updatedSchema']=migrated
+            restored=migrated
+        checkpoint(result,'stage-verified')
         if fault=='before-promotion':raise RuntimeError('Injected qualification failure before promotion.')
         result['connectionsFenced']=True;checkpoint(result,'fencing-connections')
         fence(target,stage);checkpoint(result,'promoting')

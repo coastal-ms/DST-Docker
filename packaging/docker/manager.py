@@ -562,7 +562,8 @@ def restore_backup(state,engine,backup_id,confirmation,keep_maintenance=False):
     operation=uuid.uuid4().hex;resume=state.get('desiredState')=='running'
     before=next_backup_name(state, time.time())
     record={'id':operation,'backupId':backup_id,'name':backup['name'],'phase':'stopping','resume':resume,'startedAt':time.time(),
-            'beforeName':before,'image':image,'stateVolume':volume,'keepMaintenance':keep_maintenance}
+            'beforeName':before,'image':image,'stateVolume':volume,'keepMaintenance':keep_maintenance,
+            'updateStagedSchema':not keep_maintenance}
     state['restore']=record;save(state)
     atomic(CONFIG/'docker-maintenance.json',json.dumps({'active':True,'operation':operation}),0o640,10001)
     try:stop_services(state,engine)
@@ -572,7 +573,8 @@ def restore_backup(state,engine,backup_id,confirmation,keep_maintenance=False):
         raise
     record['phase']='preparing';save(state)
     identifier=engine.create_restore_job(state['id'],image,state['database']['network'],volume,'dst-'+state['id']+'-backups',
-        Path('/opt/dst-manager/restore-job.py').read_text(),operation,'dune',backup['name'],backup['sha256'],before,counts)
+        Path('/opt/dst-manager/restore-job.py').read_text(),operation,'dune',backup['name'],backup['sha256'],before,counts,
+        update_staged_schema=record['updateStagedSchema'])
     record.update(job=identifier,phase='restoring');save(state)
     engine.lifecycle(identifier,state['id'],'start')
     return finish_restore(state,engine)
@@ -584,6 +586,10 @@ def finish_restore(state,engine):
     while engine.assert_owned(identifier,state['id'],'db-restore')['State']['Status']!='exited':
         if time.monotonic()>deadline:raise EngineError('The restore is still running. Check its status before another operation.')
         time.sleep(1)
+    if record.get('updateStagedSchema'):
+        # The updater briefly needs elevation. A killed container cannot run its finally block.
+        engine.exec_internal(state['database']['id'],state['id'],'postgres',
+            ['psql','-X','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-c','ALTER ROLE dune NOSUPERUSER'])
     report=engine.backup_report(identifier,state['id'],'db-restore')
     if report.get('operationId')!=record['id'] or report.get('target')!='dune' or report.get('name')!=record['name']:
         raise EngineError('The restore report does not match this operation.')
