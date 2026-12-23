@@ -27,6 +27,12 @@ Register-DuneRoute -Method PUT -Path '/api/gameconfig/retail-startup-sync' -Loca
     }
     try {
         $result=Invoke-WithDuneLock -Name 'retail-startup-sync' -Script {
+            if ($body.enabled -and $env:DST_HOSTING_BACKEND -eq 'docker') {
+                if ($body.restartConfirmed -isnot [bool] -or -not $body.restartConfirmed) {
+                    throw 'Confirm the battlegroup restart before enabling DST configuration management.'
+                }
+                return Invoke-DuneBattlegroupRestart -Ip docker -EnableDockerManagement
+            }
             $pending = $false
             $cleanupError = ''
             if (-not $body.enabled) {

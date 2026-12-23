@@ -828,7 +828,19 @@ rc=`$?; echo __DST_EXIT__:`$rc
 }
 
 function Invoke-DuneBattlegroupRestart {
-    param([string]$Ip, [switch]$ApplyInis, [switch]$StartStopped)
+    param([string]$Ip, [switch]$ApplyInis, [switch]$StartStopped, [switch]$EnableDockerManagement)
+
+    if ($EnableDockerManagement) {
+        $preference = Get-DuneRetailStartupSyncPreference
+        if ($preference.enabled -and $preference.injectionsApplied) { return $preference }
+        $state = Get-DuneCurrentState
+        if ($state.operation.phase -eq 'running') { throw 'A server operation is already running. Try again after it finishes.' }
+        if ($state.desiredState -eq 'stopped') {
+            return Set-DuneRetailStartupSyncPreference -Enabled $true -Applied
+        }
+        $availability = Get-DuneCommandAvailability -Command @{Name='restart'} -State $state
+        if (-not $availability.available) { throw $availability.reason }
+    }
 
     if ($StartStopped) {
         $target = Resolve-DuneRetailServerSettingsTarget -Ip $Ip
@@ -837,13 +849,26 @@ function Invoke-DuneBattlegroupRestart {
         }
     }
 
-    $explicitApply = $ApplyInis -and (Get-Command Get-DuneRetailStartupSyncPreference -ErrorAction SilentlyContinue) -and (Get-DuneRetailStartupSyncPreference).enabled
+    $explicitApply = $EnableDockerManagement -or ($ApplyInis -and (Get-Command Get-DuneRetailStartupSyncPreference -ErrorAction SilentlyContinue) -and (Get-DuneRetailStartupSyncPreference).enabled)
     $script:DuneConfigurationExplicitApply = [bool]$explicitApply
     try {
     if($env:DST_HOSTING_BACKEND -eq 'docker'){
         $startup=Sync-DuneStartupConsoleVariableOverrides -Ip docker
         $action=if($StartStopped){'services.start'}else{'services.restart'}
         $reply=Invoke-DuneDockerManager -Request @{action=$action}
+        if ($EnableDockerManagement) {
+            if (-not $reply.ok) {
+                try { $null = Remove-DuneManagedSettingsYamlInjections -Ip docker }
+                catch {
+                    $null = Set-DuneRetailStartupSyncPreference -Enabled $preference.enabled -CleanupPending
+                    throw "$($reply.error) Startup override cleanup is pending. $($_.Exception.Message)"
+                }
+                throw $reply.error
+            }
+            $saved = Set-DuneRetailStartupSyncPreference -Enabled $true -Applied
+            $saved.restartStarted = $true
+            return $saved
+        }
         if(-not $reply.ok){return @{ok=$false;message=$reply.error;startupApply=$startup}}
         if($explicitApply){$null=Set-DuneRetailStartupSyncPreference -Enabled $true -Applied}
         return @{ok=$true;operationId=$reply.data.operation.id;startupApply=$startup;

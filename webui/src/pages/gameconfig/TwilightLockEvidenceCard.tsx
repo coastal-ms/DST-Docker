@@ -37,7 +37,7 @@ export function TimeOfDayLockPanel({ vmRunning }: { vmRunning: boolean }) {
     const confirmed = confirmAction(
       `Set phase ${candidate}?\n\n`
       + 'DST will first verify a server Game.ini backup, then write the selected m_StartTime and disable the cycle. '
-      + 'Nothing takes effect until Apply server settings. DST will not modify client files.',
+      + 'The selected phase loads on the next battlegroup restart. DST will not modify client files.',
     )
     if (!confirmed) return
     setBusy('stage')
@@ -60,7 +60,7 @@ export function TimeOfDayLockPanel({ vmRunning }: { vmRunning: boolean }) {
   async function restore() {
     const confirmed = confirmAction(
       'Restore normal cycle?\n\nDST will verify a fresh server Game.ini backup, remove both DST-managed twilight overrides, '
-      + 'and restore shipped default semantics. Apply server settings is still required.',
+      + 'and restore shipped default semantics. The normal cycle loads on the next battlegroup restart.',
     )
     if (!confirmed) return
     setBusy('restore')
@@ -98,7 +98,7 @@ export function TimeOfDayLockPanel({ vmRunning }: { vmRunning: boolean }) {
         <div className="rounded-lg border border-border bg-surface-2 p-3 text-sm">
           <h3 className="font-medium text-text">Time of day setting</h3>
           <p className="mt-2 text-text-muted">
-            Select Sunset, Twilight, Dark night, Full night, or Dew harvest. Apply server settings after saving.
+            Select Sunset, Twilight, Dark night, Full night, or Dew harvest. Restart the battlegroup after saving.
           </p>
           <label className="mt-3 block text-xs font-medium text-text-muted" htmlFor="twilight-candidate">
             Time of day phase
@@ -130,7 +130,7 @@ export function TimeOfDayLockPanel({ vmRunning }: { vmRunning: boolean }) {
         <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm">
           <h3 className="font-medium text-warning">Client and restart behavior</h3>
           <p className="mt-2 text-text-muted">
-            Changes apply to the server INI. Use <strong>Apply server settings</strong> after setting a phase or restoring the cycle.
+            Changes are saved to the server INI and load on the next battlegroup restart.
           </p>
         </div>
       </div>

@@ -54,7 +54,7 @@ $script:DuneCommands = @(
 
 function Get-DuneCommandCatalogue {
     $dockerLabels=@{start='Start Battlegroup';stop='Stop Battlegroup';restart='Restart Battlegroup';
-        'apply-inis'='Apply Server Settings & Restart';edit='Edit Battlegroup';'edit-advanced'='Edit Director';update='Update Server';'update-with-tanks'='Update with Tank support';
+        edit='Edit Battlegroup';'edit-advanced'='Edit Director';update='Update Server';'update-with-tanks'='Update with Tank support';
         'logs-export'='Export Battlegroup Logs';'operator-logs-export'='Export Management Logs';'edit-transfer-rules'='Edit Transfer Rules'}
     foreach($command in $script:DuneCommands){
         if($command.Hidden){continue}
@@ -220,7 +220,7 @@ function Get-DuneCommandOrderFile {
 function Get-DuneDefaultCommandLayout {
     if($env:DST_HOSTING_BACKEND -eq 'docker'){
         $dockerSections=@(@(),@(),@())
-        $dockerSections[0]=@('start','stop','restart','apply-inis','edit','edit-advanced','edit-transfer-rules')
+        $dockerSections[0]=@('start','stop','restart','edit','edit-advanced','edit-transfer-rules')
         $dockerSections[1]=@('update','update-with-tanks')
         $dockerSections[2]=@('logs-export','operator-logs-export')
         return @{sectionNames=@('Battlegroup','Server updates','Tools');sections=$dockerSections}

@@ -76,7 +76,7 @@ it('keeps the confirmed preference when saving fails', async () => {
 it('allows the Docker Owner to manage startup settings over the server IP', async () => {
   vi.stubEnv('VITE_DST_EDITION', 'docker')
   viewer.local = false
-  request.mockResolvedValueOnce({ enabled: true }).mockResolvedValueOnce({ enabled: false }).mockResolvedValueOnce({ enabled: true })
+  request.mockResolvedValueOnce({ enabled: true }).mockResolvedValueOnce({ enabled: false }).mockResolvedValueOnce({ enabled: true, injectionsApplied: true, restartStarted: true })
   render(<StartupSettingsSync />)
   const toggle = screen.getByRole('checkbox')
   await waitFor(() => expect(toggle).toBeEnabled())
@@ -84,8 +84,19 @@ it('allows the Docker Owner to manage startup settings over the server IP', asyn
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   await waitFor(() => expect(toggle).not.toBeChecked())
   fireEvent.click(toggle)
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('restarts a running battlegroup')
+  expect(request).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(toggle).not.toBeChecked()
+  expect(request).toHaveBeenCalledTimes(2)
+  fireEvent.click(toggle)
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
   await waitFor(() => expect(toggle).toBeChecked())
+  expect(screen.getByRole('status')).toHaveTextContent('The battlegroup is restarting.')
   expect(request).toHaveBeenCalledTimes(3)
+  expect(request).toHaveBeenLastCalledWith('/api/gameconfig/retail-startup-sync', {
+    method: 'PUT', body: JSON.stringify({ enabled: true, restartConfirmed: true }),
+  })
 })
 
 it.each([true, false])('keeps Docker Admin management disabled with local viewer %s', async local => {

@@ -1,5 +1,10 @@
 # DST Docker changelog
 
+## [1.1.15]
+
+- Apply saved server settings when re-enabling DST configuration management, with a restart confirmation for running battlegroups.
+- Use Restart Battlegroup for routine INI changes.
+
 ## [1.1.14]
 
 - Restore older world backups using the installed game version before starting maps.

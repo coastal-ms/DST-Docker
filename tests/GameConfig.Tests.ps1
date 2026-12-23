@@ -134,8 +134,7 @@ m_bShouldForceEnablePvpOnAllPartitions=True
 
         $state.ok | Should -BeTrue
         $state.pendingApply | Should -BeTrue
-        $state.message | Should -Match 'Apply server settings'
-        $state.message | Should -Match 'not active yet'
+        $state.message | Should -Match 'Restart the battlegroup to load the selection'
         Should -Invoke Save-DuneGameConfigLocked -Times 1 -Exactly
         Should -Invoke Invoke-DuneDeployInstalledUserSettings -Times 0 -Exactly
         Should -Invoke Restart-DuneMapPods -Times 0 -Exactly
@@ -1552,7 +1551,7 @@ Describe 'DuneGameConfigSchema: forced Coriolis world seed' -Tag 'GameConfig' {
             $help | Should -Match 'GMT/UTC'
             $help | Should -Match 'browser-local'
             $help | Should -Match 'daylight saving'
-            $help | Should -Match 'Apply server settings'
+            $help | Should -Match 'Restart the battlegroup'
         }
     }
 

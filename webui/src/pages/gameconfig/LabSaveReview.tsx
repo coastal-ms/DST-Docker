@@ -54,7 +54,9 @@ export function LabSaveReview({ updates, serverPaths, serverAvailable = true, se
       }
       onDone([
         written ? downloaded ? 'Client settings package downloaded with original backups. No local file was installed. Close Dune, install the Updated files, then select them again to verify.' : validated ? 'Selected client files already match the reviewed changes. No file was changed.' : 'Local Solo/player INIs saved and verified; existing files backed up. Restart the game to test.' : '',
-        staged ? 'Server INIs saved. Use Apply server settings to deploy them to the self-hosted server.' : '',
+        staged ? (docker
+          ? 'Server INIs saved. Use Restart Battlegroup on the Commands page to reload startup settings.'
+          : 'Server INIs saved. Use Apply server settings to deploy them to the self-hosted server.') : '',
       ].filter(Boolean).join(' '))
     } catch (e) {
       setError(`${written ? downloaded ? 'Client download prepared. ' : validated ? 'Client files checked. ' : 'Local files saved. ' : ''}${staged ? 'Server files saved. ' : ''}${e instanceof Error ? e.message : String(e)} Pending destinations have not been saved.`)
