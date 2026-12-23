@@ -108,8 +108,8 @@ describe('Experimental twilight lock field-test harness', () => {
 
     expect(await screen.findByText('Hold the server at the selected time of day.')).toBeInTheDocument()
     expect(screen.queryByText(/Field-verified|simulation-safety|minute checklist/)).not.toBeInTheDocument()
-    expect(screen.getByText(/Changes apply to the server INI/)).toBeInTheDocument()
-    expect(screen.getByText(/Apply server settings after saving/)).toBeInTheDocument()
+    expect(screen.getByText(/Changes are saved to the server INI and load on the next battlegroup restart/)).toBeInTheDocument()
+    expect(screen.getByText(/Restart the battlegroup after saving/)).toBeInTheDocument()
     expect(screen.getAllByRole('option').map(option => option.getAttribute('value'))).toEqual([
       '',
       '18.0',

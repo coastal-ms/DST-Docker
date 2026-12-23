@@ -286,7 +286,7 @@ function Invoke-DuneTwilightLockStage {
         backup = $gameBackup[0].backup
         restartRequired = $true
         clientApplied = $false
-        message = 'Time of day saved. Apply server settings to use the selected phase.'
+        message = 'Time of day saved. Restart the battlegroup to use the selected phase.'
     }
 }
 
@@ -322,7 +322,7 @@ function Invoke-DuneTwilightLockRestore {
         backup = $gameBackup[0].backup
         restartRequired = $true
         clientApplied = $false
-        message = 'DST-managed twilight overrides removed. Apply server settings to restore the shipped normal cycle.'
+        message = 'DST-managed twilight overrides removed. Restart the battlegroup to restore the shipped normal cycle.'
     }
 }
 
@@ -465,7 +465,7 @@ $script:DuneGameConfigSchema = @(
 
     # --- Storm Cycle ---
     @{ Section=$script:DuneGcSecCoriolis; Key='m_CycleDurationInDays'; File='game'; Type='int'; Min=1; Unit='days'; Default='7'; Label='Coriolis Cycle Length'; Help='In-game days between Coriolis storm / season events. Also needs client-side apply.'; ClientApply=$true; Category='Storm Cycle' }
-    @{ Section=$script:DuneGcSecCoriolis; Key='m_CycleStartHour'; File='game'; Type='int'; Min=0; Max=23; Default='5'; Label='Weekly Server Reset Time (Coriolis)'; Help='Whole-hour GMT/UTC start time for the weekly Coriolis cycle. DST shows the matching current browser-local time while storing the GMT hour required by the game. Because the game stores fixed GMT, the local time shifts when daylight saving changes. Use Apply server settings after saving.'; ClientApply=$true; Category='Storm Cycle' }
+    @{ Section=$script:DuneGcSecCoriolis; Key='m_CycleStartHour'; File='game'; Type='int'; Min=0; Max=23; Default='5'; Label='Weekly Server Reset Time (Coriolis)'; Help='Whole-hour GMT/UTC start time for the weekly Coriolis cycle. DST shows the matching current browser-local time while storing the GMT hour required by the game. Because the game stores fixed GMT, the local time shifts when daylight saving changes. Restart the battlegroup after saving.'; ClientApply=$true; Category='Storm Cycle' }
     @{ Section=$script:DuneGcSecStorm; Key='m_bCoriolisAutoSpawnEnabled'; File='game'; Type='bool'; Default='True'; Label='Coriolis Auto-Spawn'; Help='Whether Coriolis storms spawn automatically. Also needs client-side apply.'; ClientApply=$true; Category='Storm Cycle' }
     @{ Section=$script:DuneGcSecCoriolis; Key='m_bIsDbWipeEnabled'; File='game'; Type='bool'; Default='True'; Label='Database Wipe on Season End'; Help='Wipe the database when the season ends. Also needs client-side apply.'; ClientApply=$true; Category='Storm Cycle' }
     @{ Section=$script:DuneGcSecCoriolis; Key='m_bShouldRestartServerOnCycleEnd'; File='game'; Type='bool'; Default='True'; Label='Restart Server on Cycle End'; Help='Whether the dedicated server restarts itself when a Coriolis cycle (season) ends. Also needs client-side apply.'; ClientApply=$true; Category='Storm Cycle' }
@@ -503,15 +503,15 @@ $script:DuneGameConfigSchema = @(
 
     # --- Spice ---
     @{ Section=$script:DuneGcSecSpice; Key='m_PrimeRateInSeconds'; File='game'; Type='float'; Min=0; Unit='sec'; Default='30.0'; Label='Spice Prime Rate'; Help='Seconds between spice node priming ticks. Also needs client-side apply.'; ClientApply=$true; Category='Spice' }
-    @{ Section=$script:DuneGcSecSpice; Key='m_NodeValueToSpiceResourceRatio'; File='game'; Type='float'; Min=0; Default='10.0'; Label='Spice Harvest Yield: Lower Gives More'; Help='Spice conversion ratio, not a direct yield multiplier. Default 10. Lower values give more spice; higher values give less. Try 5 for increased yield or 20 for reduced yield. Exact yield scaling needs an in-game comparison. Save and apply server settings to restart the battlegroup. Also available for matching client-side apply.'; ClientApply=$true; Category='Spice' }
+    @{ Section=$script:DuneGcSecSpice; Key='m_NodeValueToSpiceResourceRatio'; File='game'; Type='float'; Min=0; Default='10.0'; Label='Spice Harvest Yield: Lower Gives More'; Help='Spice conversion ratio, not a direct yield multiplier. Default 10. Lower values give more spice; higher values give less. Try 5 for increased yield or 20 for reduced yield. Exact yield scaling needs an in-game comparison. Save, then restart the battlegroup. Also available for matching client-side apply.'; ClientApply=$true; Category='Spice' }
     @{ Section=$script:DuneGcSecSpiceAddict; Key='m_bIsSpiceAddictionEnabled'; File='game'; Type='bool'; Default='True'; Label='Spice Addiction Enabled'; Help='Whether players develop spice addiction over time. Also needs client-side apply.'; ClientApply=$true; Category='Spice' }
     @{ Section=$script:DuneGcSecSpiceAddict; Key='m_bIsSpiceVisionEnabled'; File='game'; Type='bool'; Default='True'; Label='Spice Vision Enabled'; Help='Whether spice vision effects are active. Also needs client-side apply.'; ClientApply=$true; Category='Spice' }
 
     # --- Deep Desert startup caps (members of SpiceHarvestingSystem m_PerMapSystemSettings) ---
-    @{ Section=$script:DuneGcSecSpice; Key='DST.SpiceStartup.DeepDesert.Small.Max'; File='game'; Type='int'; Min=0; Max=60; Default='60'; Label='Deep Desert Small Fields at Startup'; Help='Caps both active and primed Small fields after Apply server settings. Maximum 60 matches Funcom''s current default. This is a ceiling, not a forced count; a map layout may provide fewer fields.'; SpiceMap='DeepDesert_1'; SpiceFieldType='Small'; SpiceLimit='Both'; ClientStructKey='m_PerMapSystemSettings'; ClientApply=$true; Category='Spice' }
-    @{ Section=$script:DuneGcSecSpice; Key='DST.SpiceStartup.DeepDesert.Medium.Max'; File='game'; Type='int'; Min=0; Max=12; Default='12'; Label='Deep Desert Medium Fields at Startup'; Help='Caps both active and primed Medium fields after Apply server settings. Maximum 12 matches Funcom''s current default. This is a ceiling, not a forced count; a map layout may provide fewer fields.'; SpiceMap='DeepDesert_1'; SpiceFieldType='Medium'; SpiceLimit='Both'; ClientStructKey='m_PerMapSystemSettings'; ClientApply=$true; Category='Spice' }
-    @{ Section=$script:DuneGcSecSpice; Key='DST.SpiceStartup.DeepDesert.Large.Max'; File='game'; Type='int'; Min=0; Max=6; Default='1'; Label='Deep Desert Large Fields at Startup'; Help='Caps both active and primed Large fields after Apply server settings. Maximum 6 covers the largest known layouts; untouched settings retain Funcom''s default of 1.'; SpiceMap='DeepDesert_1'; SpiceFieldType='Large'; SpiceLimit='Both'; ClientStructKey='m_PerMapSystemSettings'; ClientApply=$true; Category='Spice' }
-    @{ Section=$script:DuneGcSecSpice; Key='DST.SpiceStartup.Hagga.Small.Max'; File='game'; Type='int'; Min=0; Max=5; Default='5'; Label='Hagga Small Fields at Startup'; Help='Caps both active and primed Small fields after Apply server settings. Maximum 5 matches Funcom''s current default; it does not create fields beyond what Hagga can place.'; SpiceMap='Survival_1'; SpiceFieldType='Small'; SpiceLimit='Both'; ClientStructKey='m_PerMapSystemSettings'; ClientApply=$true; Category='Spice' }
+    @{ Section=$script:DuneGcSecSpice; Key='DST.SpiceStartup.DeepDesert.Small.Max'; File='game'; Type='int'; Min=0; Max=60; Default='60'; Label='Deep Desert Small Fields at Startup'; Help='Caps both active and primed Small fields after the battlegroup restarts. Maximum 60 matches Funcom''s current default. This is a ceiling, not a forced count; a map layout may provide fewer fields.'; SpiceMap='DeepDesert_1'; SpiceFieldType='Small'; SpiceLimit='Both'; ClientStructKey='m_PerMapSystemSettings'; ClientApply=$true; Category='Spice' }
+    @{ Section=$script:DuneGcSecSpice; Key='DST.SpiceStartup.DeepDesert.Medium.Max'; File='game'; Type='int'; Min=0; Max=12; Default='12'; Label='Deep Desert Medium Fields at Startup'; Help='Caps both active and primed Medium fields after the battlegroup restarts. Maximum 12 matches Funcom''s current default. This is a ceiling, not a forced count; a map layout may provide fewer fields.'; SpiceMap='DeepDesert_1'; SpiceFieldType='Medium'; SpiceLimit='Both'; ClientStructKey='m_PerMapSystemSettings'; ClientApply=$true; Category='Spice' }
+    @{ Section=$script:DuneGcSecSpice; Key='DST.SpiceStartup.DeepDesert.Large.Max'; File='game'; Type='int'; Min=0; Max=6; Default='1'; Label='Deep Desert Large Fields at Startup'; Help='Caps both active and primed Large fields after the battlegroup restarts. Maximum 6 covers the largest known layouts; untouched settings retain Funcom''s default of 1.'; SpiceMap='DeepDesert_1'; SpiceFieldType='Large'; SpiceLimit='Both'; ClientStructKey='m_PerMapSystemSettings'; ClientApply=$true; Category='Spice' }
+    @{ Section=$script:DuneGcSecSpice; Key='DST.SpiceStartup.Hagga.Small.Max'; File='game'; Type='int'; Min=0; Max=5; Default='5'; Label='Hagga Small Fields at Startup'; Help='Caps both active and primed Small fields after the battlegroup restarts. Maximum 5 matches Funcom''s current default; it does not create fields beyond what Hagga can place.'; SpiceMap='Survival_1'; SpiceFieldType='Small'; SpiceLimit='Both'; ClientStructKey='m_PerMapSystemSettings'; ClientApply=$true; Category='Spice' }
 
     # --- Taxation ---
     @{ Section=$script:DuneGcSecTaxation; Key='m_bTaxationEnabled'; File='game'; Type='bool'; Default='False'; Label='Taxation Enabled'; Help='Whether the taxation system is active. Also needs client-side apply.'; ClientApply=$true; Category='Taxation' }
@@ -3740,9 +3740,9 @@ function Set-DuneDeepDesertPvp {
     $state.ok = $true
     $state.pendingApply = $true
     $state.message = if ($Enabled) {
-        "Saved Deep Desert PvP for partition(s) $($requested -join ', '). Use Apply server settings to deploy the selection safely; it is not active yet."
+        "Saved Deep Desert PvP for partition(s) $($requested -join ', '). Restart the battlegroup to load the selection."
     } else {
-        'Saved Deep Desert partition PvP as disabled. Use Apply server settings to deploy the change safely; it is not active yet.'
+        'Saved Deep Desert partition PvP as disabled. Restart the battlegroup to load the change.'
     }
     return $state
 }

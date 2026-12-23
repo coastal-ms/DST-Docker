@@ -2,6 +2,8 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '_TestHelpers.ps1')
     Import-DstLib 'RetailServerSettings.ps1'
     Import-DstLib 'GameConfig.ps1'
+    Import-DstLib 'Commands.ps1'
+    function global:Invoke-DuneDockerManager { param($Request) }
     . (Join-Path (Get-DstRepoRoot) 'app/server/lib/Maps.ps1')
     function global:Invoke-V6Ssh {param($Ip,$Cmd,$StdinData,$TimeoutSec)}
     function global:Set-V6ConsoleVariableOverrides {param($Ip,$Names,$Values,$ManagedNames)}
@@ -104,5 +106,50 @@ Describe 'Self-managed configuration preserves INIs and avoids automatic writes'
         }
         (Remove-DuneManagedSettingsYamlInjections -Ip '192.0.2.10').ok | Should -BeTrue
         Should -Invoke Invoke-V6Ssh -Times 1 -Exactly -ParameterFilter {$Cmd -match 'kubectl patch battlegroup' -and $Cmd -notmatch 'tee|cp |mv |rm '}
+    }
+}
+
+Describe 'Enabling DST management on Docker' {
+    BeforeEach {
+        $script:previousBackend = $env:DST_HOSTING_BACKEND
+        $env:DST_HOSTING_BACKEND = 'docker'
+        Mock Get-DuneRetailStartupSyncPreference { @{enabled=$false;injectionsApplied=$false} }
+        Mock Get-DuneCurrentState { @{hostingBackend='docker';desiredState='running';prepared=$true} }
+        Mock Sync-DuneStartupConsoleVariableOverrides { @{Success=$true} }
+        Mock Invoke-DuneDockerManager { @{ok=$true;data=@{operation=@{id='restart'}}} }
+        Mock Set-DuneRetailStartupSyncPreference { @{enabled=$Enabled;injectionsApplied=[bool]$Applied} }
+    }
+    AfterEach { $env:DST_HOSTING_BACKEND = $script:previousBackend }
+
+    It 'enables management and requests exactly one restart when the world is running' {
+        $result = Invoke-DuneBattlegroupRestart -Ip docker -EnableDockerManagement
+        $result.enabled | Should -BeTrue
+        $result.injectionsApplied | Should -BeTrue
+        $result.restartStarted | Should -BeTrue
+        Should -Invoke Sync-DuneStartupConsoleVariableOverrides -Times 1 -Exactly -ParameterFilter { $Ip -eq 'docker' }
+        Should -Invoke Invoke-DuneDockerManager -Times 1 -Exactly -ParameterFilter { $Request.action -eq 'services.restart' }
+        Should -Invoke Set-DuneRetailStartupSyncPreference -Times 1 -Exactly -ParameterFilter { $Enabled -and $Applied }
+    }
+
+    It 'enables management without starting a stopped world' {
+        Mock Get-DuneCurrentState { @{hostingBackend='docker';desiredState='stopped';prepared=$true} }
+        $result = Invoke-DuneBattlegroupRestart -Ip docker -EnableDockerManagement
+        $result.injectionsApplied | Should -BeTrue
+        $result.restartStarted | Should -BeNullOrEmpty
+        Should -Invoke Invoke-DuneDockerManager -Times 0 -Exactly
+    }
+
+    It 'keeps management off and clears staged overrides when restart is rejected' {
+        Mock Invoke-DuneDockerManager { @{ok=$false;error='Restart rejected'} }
+        Mock Remove-DuneManagedSettingsYamlInjections { @{ok=$true} }
+        { Invoke-DuneBattlegroupRestart -Ip docker -EnableDockerManagement } | Should -Throw '*Restart rejected*'
+        Should -Invoke Set-DuneRetailStartupSyncPreference -Times 0 -Exactly
+        Should -Invoke Remove-DuneManagedSettingsYamlInjections -Times 1 -Exactly
+    }
+
+    It 'does not queue another restart if management was already applied' {
+        Mock Get-DuneRetailStartupSyncPreference { @{enabled=$true;injectionsApplied=$true} }
+        (Invoke-DuneBattlegroupRestart -Ip docker -EnableDockerManagement).injectionsApplied | Should -BeTrue
+        Should -Invoke Invoke-DuneDockerManager -Times 0 -Exactly
     }
 }

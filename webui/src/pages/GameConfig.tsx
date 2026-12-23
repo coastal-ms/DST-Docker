@@ -460,6 +460,7 @@ function groupExperimental(cats: GameConfigCategory[]): GameConfigCategory[] {
 
 export function GameConfig({ mode = 'standard', embedded = false, section = 'advanced' }: { mode?: 'standard' | 'experimental'; embedded?: boolean; section?: 'advanced' | 'client' | 'tools' } = {}) {
   const dockerEdition = import.meta.env.VITE_DST_EDITION === 'docker'
+  const restartSettingsAction = dockerEdition ? 'Restart Battlegroup on the Commands page' : 'Apply server settings in the bar at the bottom of this page'
   const contextual = useCommandDeck()
   const Guidance = contextual ? 'details' : 'div'
   const experimentalPage = mode === 'experimental'
@@ -1140,8 +1141,8 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
       const ok = confirmRoutineAction(
         `Save ${count} Experimental setting${count === 1 ? '' : 's'}?\n\n`
         + (experimentalPage
-            ? 'These are written to the server UserGame.ini or UserEngine.ini as labeled. Nothing on the server changes until you restart the battlegroup — use “Apply server settings” in the bar at the bottom of this page. Saving on its own does not disconnect anyone.\n\n'
-            : 'These are written to the server UserEngine.ini. Nothing on the server changes until you restart the battlegroup — use “Apply server settings”. Saving on its own does not disconnect anyone.\n\n')
+            ? 'These are written to the server UserGame.ini or UserEngine.ini as labeled. Startup settings load when the battlegroup restarts. Saving on its own does not disconnect anyone.\n\n'
+            : 'These are written to the server UserEngine.ini. Startup settings load when the battlegroup restarts. Saving on its own does not disconnect anyone.\n\n')
         + 'Only controls explicitly marked Client are known to read a local Engine.ini value. '
         + 'Unknown-scope Lab controls stay server-side so field tests are not contaminated by an unnecessary client override.\n\n'
         + `${engineStatus} Turn it on under “Your client config” at the top of this page to let DST manage those values.`,
@@ -1173,8 +1174,8 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
       let msg = `Saved ${n} change${n === 1 ? '' : 's'} into the DST-managed block. Verified pre-save copies of the changed server files are available under View backups.`
       if (experimentalStartupDirtyKeys.length > 0) {
         msg += experimentalPage
-          ? ' Saved to the labeled server INI only — use “Apply server settings” in the bar at the bottom of this page to put these into effect.'
-          : ' Saved to the required INI files — restart the battlegroup with “Apply server settings” to put these into effect.'
+          ? ' Saved to the labeled server INI. Startup settings load when the battlegroup restarts.'
+          : ' Saved to the required INI files. Startup settings load when the battlegroup restarts.'
       }
       // If m_TaskGoalAmount was in this save, DST also rewrote the current
       // Landsraad term's goal_amount for every House row — surface the result.
@@ -1328,7 +1329,7 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
         actions={
           <div className="gameconfig-header-actions flex flex-wrap items-center gap-2">
             {sourcePill}
-            <button
+            {!dockerEdition && <button
               type="button"
               onClick={() => void onReloadPods()}
               disabled={!vmRunning || reloadingPods || saving || dirtyKeys.length > 0 || loadState !== 'ready'}
@@ -1339,7 +1340,7 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
             >
               <Icon name={reloadingPods ? 'Loader2' : 'RefreshCw'} size={14} className={reloadingPods ? 'animate-spin' : ''} />
               {reloadingPods ? 'Restarting battlegroup…' : 'Apply server settings'}
-            </button>
+            </button>}
             {experimentalPage && (
               <Link to="/gameconfig" className="btn-secondary" title="Back to the settings we stand behind">
                 <Icon name="Sliders" size={14} /> Game Config
@@ -1427,9 +1428,11 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
       {!embedded && <Guidance className={'gameconfig-guidance card p-4 mb-4 text-sm flex items-start gap-3 ' + (experimentalPage ? 'border-warning/40 bg-warning/5' : 'border-ibad/40 bg-ibad/5')}>
         {contextual && <summary>
           <strong>Back up before editing. </strong>
-          {experimentalPage
-            ? 'Save your changes, then use Apply server settings to restart the battlegroup with the updated INIs.'
-            : 'Saving writes to the current server INIs; Apply server settings restarts the battlegroup with those files.'}
+          {dockerEdition
+            ? 'Save your changes, then use Restart Battlegroup on the Commands page to reload startup settings.'
+            : experimentalPage
+              ? 'Save your changes, then use Apply server settings to restart the battlegroup with the updated INIs.'
+              : 'Saving writes to the current server INIs; Apply server settings restarts the battlegroup with those files.'}
           <span> Safety &amp; player config</span>
         </summary>}
         <Icon name="FlaskConical" size={18} className={'mt-0.5 shrink-0 ' + (experimentalPage ? 'text-warning' : 'text-ibad')} />
@@ -1442,8 +1445,7 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
                 <span className="font-mono">UserEngine.ini</span>; default-INI overrides keep their original file and section.
               </p>
               <p className="text-xs text-warning/90 leading-relaxed mt-1.5">
-                Saving here changes nothing on a running server — use “Apply server settings” in the bar at the
-                bottom of this page, or the same command on the Commands page. Settings marked Client also have a client-side apply action.
+                To reload startup settings, use {restartSettingsAction}. Settings marked Client also have a client-side apply action.
               </p>
             </>
           ) : (
@@ -1455,7 +1457,7 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
                 you have a restore point — backups are saved on the server next to each file and can be restored via the File Browser.
               </p>
               <p className="text-xs text-warning/90 leading-relaxed mt-1.5">
-                Some settings are read only when a game pod starts. Use “Apply server settings” after saving to do a clean battlegroup restart so every map reloads with the new values.
+                Some settings are read only when a map starts. After saving, use {restartSettingsAction} so every map reloads with the new values.
               </p>
             </>
           )}
@@ -1512,9 +1514,7 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
           <div>
             These are written to the labeled server <span className="font-mono text-text">UserGame.ini</span> or{' '}
             <span className="font-mono text-text">UserEngine.ini</span> when you save.
-            Nothing changes on a running server until the battlegroup restarts — use{' '}
-            <strong className="text-text">Apply server settings</strong> in the bar at the bottom of this page, or the same command
-            on the Commands page.
+            To reload startup settings, use <strong className="text-text">{restartSettingsAction}</strong>.
           </div>
         </div>
       ) : (
@@ -1975,7 +1975,7 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
               >
                 <Icon name="ArrowUp" size={14} /> Top
               </button>
-              {!applyController && <button
+              {!dockerEdition && !applyController && <button
                 type="button"
                 onClick={() => void onReloadPods()}
                 disabled={!vmRunning || reloadingPods || saving || dirtyKeys.length > 0 || loadState !== 'ready'}
@@ -2329,7 +2329,7 @@ function CategoryCard({
               <div className="mb-1 flex items-center gap-2 font-semibold text-warning">
                 <Icon name="FlaskConical" size={14} /> Test settings
               </div>
-              <p>Apply the saved server settings to restart the battlegroup.</p>
+              <p>Restart the battlegroup to load saved startup settings.</p>
             </div>
           )}
           {children}
@@ -2543,7 +2543,7 @@ export function FieldRow({ field, value, onChange, disabled, isDirty, isSet, isC
             </span>
           )}
           {field.consoleVar && (
-            <span className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-surface-2 text-text-muted" title="Console variable — saving alone changes nothing on a running server. It takes effect when the battlegroup restarts and rebuilds its startup command: use “Apply server settings” in the bar at the bottom of this page. DST also offers to mirror console variables into this PC’s client Engine.ini; some are client-enforced and need every player to carry a matching value.">
+            <span className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-surface-2 text-text-muted" title="Console variable — saving alone changes nothing on a running server. It takes effect when the battlegroup restarts and rebuilds its startup command. DST also offers to mirror console variables into this PC’s client Engine.ini; some are client-enforced and need every player to carry a matching value.">
               CVar
             </span>
           )}
