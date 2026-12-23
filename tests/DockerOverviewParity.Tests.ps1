@@ -10,12 +10,19 @@ Describe 'Docker Overview current observations' {
     It 'distinguishes known loading and unloading without guessing from readiness' {
         $service=@{component='game-4';state='running';desiredState='running';gameReady=$false}
         Get-DuneDockerGamePhase $service @{phase='completed'} | Should -Be 'Configuring'
-        Get-DuneDockerGamePhase $service @{phase='running';action='maps.start';partition=4} | Should -Be 'Loading'
+        Get-DuneDockerGamePhase $service @{phase='running';action='maps.start';partition=4} | Should -Be 'Starting'
         Get-DuneDockerGamePhase $service @{phase='running';action='maps.stop';partition=4} | Should -Be 'Unloading'
         $service.desiredState='stopped'
         Get-DuneDockerGamePhase $service @{phase='completed'} | Should -Be 'Unloading'
         $service.desiredState='running';$service.gameReady=$true
         Get-DuneDockerGamePhase $service @{phase='completed'} | Should -Be 'Running'
+    }
+    It 'shows an old exit as queued and a new exit as failed during restart' {
+        $service=@{component='game-41';state='exited';desiredState='running';startedAt=100}
+        $operation=@{action='services.restart';phase='running';startedAt=200}
+        Get-DuneDockerGamePhase $service $operation | Should -Be 'Queued'
+        $service.startedAt=210
+        Get-DuneDockerGamePhase $service $operation | Should -Be 'Failed'
     }
     BeforeEach {
         $script:state=Get-DuneRestartScheduleDefault

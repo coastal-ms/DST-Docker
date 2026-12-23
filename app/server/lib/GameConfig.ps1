@@ -439,7 +439,7 @@ $script:DuneGameConfigSchema = @(
 
     # --- Building ---
     @{ Section=$script:DuneGcSecBuilding; Key='m_MaxNumLandclaimSegments'; File='game'; Type='int'; Min=1; Default='6'; Label='Max Landclaim Segments'; Help='Maximum territory claim segments. Also needs client-side apply.'; ClientApply=$true; Category='Building' }
-    @{ Section=$script:DuneGcSecBuilding; Key='m_MaxLandclaimSegmentsPerMap'; File='game'; Type='string'; Wide=$true; Default='(((Name="PolarCap_1"), 1))'; Label='Landclaim Segments per Map'; Help='Map-specific limit on horizontal landclaim segments, including the original segment. Polar Sink defaults to 1. Edit the count after the map name and keep the other map entries. Deploy on restart and apply matching values to the client.'; ClientApply=$true; Category='Building' }
+    @{ Section=$script:DuneGcSecBuilding; Key='m_MaxLandclaimSegmentsPerMap'; File='game'; Type='string'; Wide=$true; Default='(((Name="PolarCap_1"), 1))'; Label='Landclaim Segments per Map'; Help='Hagga Basin, Polar Sink, and Deep Desert inherit the global horizontal landclaim limit unless you set a map override. Counts include the original segment. Apply matching values to player files.'; ClientApply=$true; Category='Building' }
     @{ Section=$script:DuneGcSecBuilding; Key='m_MaxLandclaimVerticalLevelsPerMap'; File='game'; Type='string'; Wide=$true; Default='(((Name="PolarCap_1"), 3))'; Label='Polar Sink Vertical Landclaim Levels'; Help='Polar Sink defaults to three total levels, including the base. Existing overrides for other maps are preserved. Restart the server and apply matching values on player PCs.'; ClientApply=$true; Category='Building' }
     @{ Section=$script:DuneGcSecBuilding; Key='m_BuildingBlueprintMaxExtensions'; File='game'; Type='int'; Min=0; Default='4'; Label='Blueprint Max Extensions'; Help='Maximum blueprint extension slots. Also needs client-side apply.'; ClientApply=$true; Category='Building' }
     @{ Section=$script:DuneGcSecBuilding; Key='m_bBuildingRestrictionLimitsEnabled'; File='game'; Type='bool'; Default='True'; Label='Building Restriction Limits'; Help='Enforce production-item and other building restriction caps. Turn this off to allow construction beyond the displayed caps. Also needs client-side apply.'; ClientApply=$true; Category='Building' }
@@ -3523,6 +3523,7 @@ function Save-DuneGameConfig {
         $fileUpdates = Convert-DuneStructUpdates -Raw $raw -Updates $fileUpdates -DefaultsRaw $defRaw
         $new  = ConvertTo-DuneIniManaged -Raw $raw -Updates $fileUpdates -QuotedKeys $quoted
         if($env:DST_HOSTING_BACKEND -eq 'docker'){
+            if ($f -eq 'game') { $new = Complete-DuneDockerLandclaimSettings -Raw $new -Updates $fileUpdates -Ip $Ip }
             $null=Write-DuneDockerSettingsFile -File $f -Raw $new -Revision $nativeBefore.revision -ExpectedExists $nativeBefore.fileExists
             $wroteAny=$true;$writtenContent[$f]=$new
             continue

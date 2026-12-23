@@ -557,6 +557,8 @@ def restore_backup(state,engine,backup_id,confirmation,keep_maintenance=False):
         if entry['phase'] in {'preparing','running'} or entry.get('verification',{}).get('phase') in {'preparing','running'}:
             raise ValueError('Wait for the current backup operation to finish.')
     image=next(tag for entry in assets_state()['images'] if entry['archive']=='battlegroup/server-db-utils.tar' for tag in entry['tags'])
+    partition_sql = '' if keep_maintenance else world_update.partition_upgrade_sql(
+        installed_template(read_template(), state)['partitions'])
     own=engine.inspect(os.environ['HOSTNAME'])
     volume=next(mount['Name'] for mount in own['Mounts'] if mount.get('Destination')=='/projects' and mount.get('Type')=='volume')
     operation=uuid.uuid4().hex;resume=state.get('desiredState')=='running'
@@ -574,7 +576,7 @@ def restore_backup(state,engine,backup_id,confirmation,keep_maintenance=False):
     record['phase']='preparing';save(state)
     identifier=engine.create_restore_job(state['id'],image,state['database']['network'],volume,'dst-'+state['id']+'-backups',
         Path('/opt/dst-manager/restore-job.py').read_text(),operation,'dune',backup['name'],backup['sha256'],before,counts,
-        update_staged_schema=record['updateStagedSchema'])
+        update_staged_schema=record['updateStagedSchema'], partition_sql=partition_sql)
     record.update(job=identifier,phase='restoring');save(state)
     engine.lifecycle(identifier,state['id'],'start')
     return finish_restore(state,engine)
@@ -958,6 +960,27 @@ def wait_for_maintenance_map(state, engine, partition):
     raise ValueError(f'{name} did not report ready within six minutes.')
 
 
+def repair_startup_partitions(state, engine):
+    plan = state['worldPlan']
+    catalogue = state.get('partitionPlan') or installed_template(read_template(), state)
+    rows = catalogue.get('rows', catalogue.get('partitions', []))
+    if catalogue['sha256'] != plan['templateSha256'] or not rows:
+        raise ValueError('The installed map catalogue does not match the prepared battlegroup.')
+    command = ['psql','-X','-U','dune','-d','dune','-v','ON_ERROR_STOP=1','-t','-A','-c']
+    database = state['database']['id']
+    actual = json.loads(engine.exec_internal(database,state['id'],'postgres',command+[
+        "SELECT coalesce(json_agg(json_build_array(partition_id,map,dimension_index)),'[]') FROM dune.world_partition"]))
+    by_id = {identifier: (name, dimension) for identifier, name, dimension in actual}
+    expected = {row['id']: (row['map'], row['dimension']) for row in rows}
+    missing = expected.keys() - by_id.keys()
+    unexpected = {by_id[identifier] for identifier in by_id.keys() - expected.keys()}
+    if (any(by_id[identifier] != expected[identifier] for identifier in by_id.keys() & expected.keys())
+            or any(expected[identifier] in unexpected for identifier in missing)):
+        raise ValueError('Existing map partition assignments conflict with the installed world.')
+    if missing:
+        engine.exec_internal(database,state['id'],'postgres',command+[world_update.partition_upgrade_sql(rows)])
+
+
 def start_services(state,engine,publish_gateway=True,*,staged=False):
     if state.get('pendingSwapChange'):raise ValueError('Retry or restore the pending Memory Swap change before starting maps.')
     regis_compatibility.assert_prepared_images(state,engine)
@@ -975,7 +998,8 @@ def start_services(state,engine,publish_gateway=True,*,staged=False):
     selected = {partition for partition in limits if f'game-{partition}' in state['services']}
     stopped = {partition for partition in selected
                if engine.assert_owned(state['services'][f'game-{partition}']['id'],state['id'],f'game-{partition}')['State']['Status'] != 'running'}
-    staged = staged or (state.get('memoryBalancingEnabled', False) and len(stopped) > 1)
+    cascade = not staged and state.get('memoryBalancingEnabled', False) and len(stopped) > 1
+    staged = staged or cascade
     if not staged:
         resource_policy.admit(state, engine, selected)
     needed = sum(limits[partition] for partition in stopped)
@@ -989,6 +1013,11 @@ def start_services(state,engine,publish_gateway=True,*,staged=False):
     # This never recreates storage, initializes roles, or reruns migrations.
     prepare_director_login(state,engine)
     ensure_database_ready(state,engine)
+    # Do catalogue writes only on a cold battlegroup start, before Director can
+    # accept transfers or start any on-demand map.
+    if all(engine.assert_owned(entry['id'],state['id'],name)['State']['Status'] in {'created','exited'}
+           for name,entry in state['services'].items()):
+        repair_startup_partitions(state, engine)
     state['desiredState']='running';save(state)
     prepare_connections(state,engine)
     if staged:
@@ -996,10 +1025,25 @@ def start_services(state,engine,publish_gateway=True,*,staged=False):
     if state.get('scaler',{}).get('phase')=='prepared':engine.lifecycle(state['scaler']['id'],state['id'],'start')
     for component in ['text-router','director']+(['gateway'] if publish_gateway and not staged else []):
         engine.lifecycle(state['services'][component]['id'],state['id'],'start')
-    order = sorted(selected, key=lambda partition: (-limits[partition], partition)) if staged else sorted(selected)
+    startup_groups = {}
+    for row in state['worldPlan']['maps']:
+        name = row['map']
+        group = 0 if name == 'Overmap' else 1 if name == 'Hagga' or name.startswith('Survival_') else 3 if name.startswith('DeepDesert') else 2
+        for partition in row['partitions']:
+            startup_groups[partition] = group
+    order = (sorted(selected, key=lambda partition: (startup_groups.get(partition, 2), -limits[partition], partition))
+             if staged else sorted(selected))
+    core = [partition for partition in order if startup_groups.get(partition, 2) < 2]
+    open_after_core = (cascade and publish_gateway and {startup_groups[partition] for partition in core} == {0, 1})
+    gateway_open = False
     for partition in order:
         component = f'game-{partition}'
         if staged and partition not in stopped:
+            if open_after_core and partition in core:
+                wait_for_maintenance_map(state, engine, partition)
+                if partition == core[-1]:
+                    publish_prepared_gateway(state, engine)
+                    gateway_open = True
             continue
         if staged:
             resource_policy.admit(state, engine, [partition])
@@ -1018,10 +1062,13 @@ def start_services(state,engine,publish_gateway=True,*,staged=False):
         engine.lifecycle(state['services'][component]['id'],state['id'],'start')
         if staged:
             wait_for_maintenance_map(state, engine, partition)
+            if open_after_core and partition == core[-1]:
+                publish_prepared_gateway(state, engine)
+                gateway_open = True
     prepare_map_observers(state,engine)
     prepare_file_browser(state,engine)
     prepare_settings_service(state,engine)
-    if staged and publish_gateway:
+    if staged and publish_gateway and not gateway_open:
         publish_prepared_gateway(state, engine)
     return public_state(state,engine)
 
@@ -1072,18 +1119,22 @@ def write_settings(state,engine,request):
     return {**reply['data'],'restartRequired':True}
 
 
-def read_settings(state,engine,key):
+def read_settings(state,engine,key,*,allow_prepare=True):
     if not isinstance(key,str) or key not in {'game','engine','server'}:
         raise ValueError('Choose a supported server INI file.')
-    return settings_request(state,engine,{'action':'read','file':key})
+    return settings_request(state,engine,{'action':'read','file':key},allow_prepare=allow_prepare)
 
 
-def settings_request(state,engine,payload):
+def settings_request(state,engine,payload,*,allow_prepare=True):
     # The management console remains usable with the world stopped. Only this
     # world's isolated file helper may start; never any game or database service.
     entry=state.get('settingsService')
     observed=engine.assert_owned(entry['id'],state['id'],'settings') if entry else None
-    if not observed or observed['State']['Status']!='running' or observed.get('Image')!=settings_adapter.resolve_image(engine):
+    if not observed or observed['State']['Status']!='running':
+        if not allow_prepare:
+            raise ValueError('The settings service is starting. Saved files will be available when it is ready.')
+        prepare_settings_service(state,engine)
+    elif allow_prepare and observed.get('Image')!=settings_adapter.resolve_image(engine):
         prepare_settings_service(state,engine)
     deadline=time.monotonic()+5
     while True:
@@ -2032,7 +2083,17 @@ def dispatch(request, engine=None, *, resume_running_only=False):
                 raise OperationBusyError('Wait for backups to finish before updating DST Docker.')
             state['portalUpdate'] = request['id']; save(state)
             return {'reserved': True}
-        if state.get('portalUpdate') and action not in {'updates.progress','resources.get','assets.version','backups.history','backups.jobs','backups.schedule.get','scale.get','memory.policy','regis.status','regis.support','memory-swap.status','files.endpoint','director.endpoint'}:
+        settings_read = action in {'settings.read','settings.defaults','map-settings.read','settings.backups.list','settings.backups.inspect','settings.backups.read'}
+        # Saved files can be read during maintenance through an existing helper.
+        # An ordinary idle read may still start or update the helper on demand.
+        settings_available_only = bool(settings_read and (
+            state.get('portalUpdate') or state.get('operation',{}).get('phase')=='running'
+            or state.get('restore',{}).get('phase') in {'stopping','preparing','restoring','recovering','recovery-required'}
+            or state.get('updateRun',{}).get('phase','completed') not in world_update.TERMINAL
+            or state.get('worldRestart',{}).get('phase','done') not in world_restart.TERMINAL
+            or state.get('worldResearchRecovery',{}).get('phase','completed') not in {'completed','rolled-back','failed-preflight'}
+            or any(state.get(key) for key in ('pendingMemoryChange','pendingMapMode','pendingResourceChange','pendingSwapChange','pendingRegisChange'))))
+        if state.get('portalUpdate') and not settings_read and action not in {'updates.progress','resources.get','assets.version','backups.history','backups.jobs','backups.schedule.get','scale.get','memory.policy','regis.status','regis.support','memory-swap.status','files.endpoint','director.endpoint'}:
             raise OperationBusyError('DST Docker is updating. Wait for the update to finish.')
         if resume_running_only and (state.get('desiredState')!='running' or state.get('operation',{}).get('phase') not in {None,'completed'}):
             return public_state(state,engine)
@@ -2075,25 +2136,26 @@ def dispatch(request, engine=None, *, resume_running_only=False):
         if action=='maps.policy':return map_policy(state,engine)
         if action=='world-restart.status':return world_restart.snapshot(state)
         if action=='world-restart.research-audit':return world_research.audit(world_restart.NativeWorldRestart(state,engine,sys.modules[__name__]).sql,state.get('worldRestart',{}).get('researchSnapshot'))
-        if state.get('operation',{}).get('phase')=='running':
-            raise OperationBusyError('Another server operation is in progress.')
-        if state.get('restore',{}).get('phase') in {'stopping','preparing','restoring','recovering','recovery-required'} and action not in {'updates.recover','world-restart.recover','world-restart.research-recover','logs.export'}:
-            raise ValueError('Resolve the interrupted database restore before starting another operation.')
-        if state.get('updateRun') and state['updateRun']['phase'] not in world_update.TERMINAL and action not in {'updates.recover','logs.export'}:
-            raise ValueError('Recover the interrupted server update before starting another operation.')
-        if state.get('worldRestart',{}).get('phase','done') not in world_restart.TERMINAL and action not in {'world-restart.recover','logs.export'}:
-            raise ValueError('Recover the interrupted World Restart before starting another operation.')
-        if state.get('worldResearchRecovery',{}).get('phase','completed') not in {'completed','rolled-back','failed-preflight'} and action not in {'world-restart.research-recover','logs.export'}:
-            raise ValueError('Recover the interrupted research operation before starting another operation.')
-        if state.get('pendingMemoryChange') and action!='maps.memory':raise ValueError('Finish the pending map memory allocation first.')
-        if state.get('pendingMapMode') and state['pendingMapMode'].get('mode')!='dynamic' and action not in {'maps.mode','services.stop','logs.export'}:raise ValueError('Retry the pending map mode before another server operation.')
-        if state.get('pendingResourceChange') and action!='resources.set':raise ValueError('Finish the pending resource allocation first.')
-        if state.get('pendingSwapChange') and action not in {'memory-swap.set','memory-swap.recover','services.stop','logs.export'}:
-            raise ValueError('Retry or restore the pending Memory Swap change before another server operation.')
-        if state.get('pendingRegisChange') and action not in {'regis.set','regis.recover','services.stop','logs.export'}:
-            raise ValueError('Finish or restore the pending Tank change in Server Settings before another server operation.')
-        if state.get('backupCleanup') and action in {'backups.create','backups.verify','backups.restore','backups.delete','backups.import','backups.schedule.recover','updates.apply','updates.recover','database.migrate','world-restart.apply','world-restart.rollback','world-restart.research'}:
-            raise ValueError('Finish or recover the pending backup cleanup before using backup or database maintenance controls.')
+        if not settings_read:
+            if state.get('operation',{}).get('phase')=='running':
+                raise OperationBusyError('Another server operation is in progress.')
+            if state.get('restore',{}).get('phase') in {'stopping','preparing','restoring','recovering','recovery-required'} and action not in {'updates.recover','world-restart.recover','world-restart.research-recover','logs.export'}:
+                raise ValueError('Resolve the interrupted database restore before starting another operation.')
+            if state.get('updateRun') and state['updateRun']['phase'] not in world_update.TERMINAL and action not in {'updates.recover','logs.export'}:
+                raise ValueError('Recover the interrupted server update before starting another operation.')
+            if state.get('worldRestart',{}).get('phase','done') not in world_restart.TERMINAL and action not in {'world-restart.recover','logs.export'}:
+                raise ValueError('Recover the interrupted World Restart before starting another operation.')
+            if state.get('worldResearchRecovery',{}).get('phase','completed') not in {'completed','rolled-back','failed-preflight'} and action not in {'world-restart.research-recover','logs.export'}:
+                raise ValueError('Recover the interrupted research operation before starting another operation.')
+            if state.get('pendingMemoryChange') and action!='maps.memory':raise ValueError('Finish the pending map memory allocation first.')
+            if state.get('pendingMapMode') and state['pendingMapMode'].get('mode')!='dynamic' and action not in {'maps.mode','services.stop','logs.export'}:raise ValueError('Retry the pending map mode before another server operation.')
+            if state.get('pendingResourceChange') and action!='resources.set':raise ValueError('Finish the pending resource allocation first.')
+            if state.get('pendingSwapChange') and action not in {'memory-swap.set','memory-swap.recover','services.stop','logs.export'}:
+                raise ValueError('Retry or restore the pending Memory Swap change before another server operation.')
+            if state.get('pendingRegisChange') and action not in {'regis.set','regis.recover','services.stop','logs.export'}:
+                raise ValueError('Finish or restore the pending Tank change in Server Settings before another server operation.')
+            if state.get('backupCleanup') and action in {'backups.create','backups.verify','backups.restore','backups.delete','backups.import','backups.schedule.recover','updates.apply','updates.recover','database.migrate','world-restart.apply','world-restart.rollback','world-restart.research'}:
+                raise ValueError('Finish or recover the pending backup cleanup before using backup or database maintenance controls.')
         if action=='backups.schedule.set':
             backup_schedule.configure(state,request,time.time());state.pop('backupSchedulerError',None);save(state)
             return backup_schedule.snapshot(state,time.time(),bool(BACKUP_WORKER and BACKUP_WORKER.is_alive()))
@@ -2127,7 +2189,7 @@ def dispatch(request, engine=None, *, resume_running_only=False):
         if action=='maps.party-sharing':return set_party_sharing(state,engine,request.get('map'),request.get('shared'))
         if action in {'chat.queue.declare','chat.queue.delete','chat.queue.drain'}:
             return chat_queue(state,engine,action.rsplit('.',1)[1],request.get('maximum',25))
-        if action=='settings.read':return read_settings(state,engine,request.get('file'))
+        if action=='settings.read':return read_settings(state,engine,request.get('file'),allow_prepare=not settings_available_only)
         if action in {'map-settings.read','map-settings.write'}:
             target=request.get('target')
             if target=='global':
@@ -2136,7 +2198,7 @@ def dispatch(request, engine=None, *, resume_running_only=False):
                     if request.get('inherit'):raise ValueError('Global defaults cannot inherit another map file.')
                     current=read_settings(state,engine,key)
                     result=write_settings(state,engine,{'file':key,'raw':request.get('raw'),'revision':request.get('revision'),'expectedExists':current['fileExists']})
-                else:result=read_settings(state,engine,key)
+                else:result=read_settings(state,engine,key,allow_prepare=not settings_available_only)
                 timestamp=state.get('globalSettingsPending',{}).get(key)
                 games=[engine.assert_owned(entry['id'],state['id'],component) for component,entry in state.get('services',{}).items() if component.startswith('game-')]
                 running=any(game.get('State',{}).get('Status')=='running' for game in games)
@@ -2156,13 +2218,13 @@ def dispatch(request, engine=None, *, resume_running_only=False):
             supported=not observed or 'DST_MAP_SETTINGS_VERSION=1' in observed.get('Config',{}).get('Env',[])
             if action.endswith('.write') and not supported:
                 raise ValueError('Update this map adapter before saving per-map settings. Existing settings were preserved.')
-            result=settings_request(state,engine,payload)
+            result=settings_request(state,engine,payload,allow_prepare=not settings_available_only)
             if action.endswith('.write') and result.get('changed'):
                 state.setdefault('mapSettingsPending',{})[target]=time.time();save(state)
             local=state.get('mapSettingsPending',{}).get(target)
             inherited=0 if result.get('overridden') else state.get('globalSettingsPending',{}).get(request.get('file'),0)
             pending=settings_pending(max(local or 0,inherited or 0),observed)
-            if local and not settings_pending(local,observed):
+            if action.endswith('.write') and local and not settings_pending(local,observed):
                 state['mapSettingsPending'].pop(target,None);save(state)
             return {**result,'pendingRestart':bool(pending),'adapterReady':supported,
                     'running':bool(observed and observed['State'].get('Status')=='running')}
@@ -2170,7 +2232,7 @@ def dispatch(request, engine=None, *, resume_running_only=False):
             payload={'action':action.removeprefix('settings.')}
             if action=='settings.backups.read':payload.update(path=request.get('path'),sha256=request.get('sha256'))
             if action=='settings.backups.delete-checked':payload['files']=request.get('files')
-            return settings_request(state,engine,payload)
+            return settings_request(state,engine,payload,allow_prepare=not settings_available_only)
         if action=='settings.write':return write_settings(state,engine,request)
         if action=='settings.startup':return set_startup_settings(state,engine,request.get('values'))
         if action=='settings.defaults':return engine.read_game_defaults(state['services']['game-1']['id'],state['id'])

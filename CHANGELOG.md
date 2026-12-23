@@ -1,5 +1,13 @@
 # DST Docker changelog
 
+## [1.1.16]
+
+- Repair missing map entries on battlegroup start or restart, including Polar Sink for Going with the Flow.
+- Use the global landclaim segment limit for Hagga Basin, Polar Sink, and Deep Desert unless a map has its own override.
+- Start Overmap and Hagga Basin first with Memory Balancing, followed by other selected maps and then Deep Desert.
+- Show queued and starting maps separately from startup failures.
+- Keep saved settings readable during server operations when the settings service is available.
+
 ## [1.1.15]
 
 - Apply saved server settings when re-enabling DST configuration management, with a restart confirmation for running battlegroups.

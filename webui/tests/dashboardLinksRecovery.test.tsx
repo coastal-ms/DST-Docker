@@ -37,6 +37,18 @@ describe('dashboard web interfaces after VM startup', () => {
     view.rerender(<Dashboard />)
     expect(screen.getByText('Game Ready State').parentElement).toHaveTextContent('Stopped')
   })
+  it('waits for the Docker gateway after Hagga Basin reports ready', async () => {
+    getLinks.mockResolvedValue(ready)
+    const gameServers = [{ map: 'Survival_1', phase: 'Running', ready: 'true', players: '0' }]
+    snapshot.value = { hostingBackend: 'docker', bg: { state: 'running', info: { gateway: 'exited' }, gameServers } }
+    const view = render(<Dashboard />)
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText('Game Ready State').parentElement).toHaveTextContent('Waiting for gateway')
+    snapshot.value = { hostingBackend: 'docker', bg: { state: 'running', info: { gateway: 'running' }, gameServers } }
+    view.rerender(<Dashboard />)
+    expect(screen.getByText('Game Ready State').parentElement).toHaveTextContent('Ready')
+    expect(screen.queryByText('Waiting for gateway')).toBeNull()
+  })
   it('displays a same-origin Docker File Browser link as an address that can be copied', async () => {
     getLinks.mockResolvedValue({ ...ready, fileBrowser: { available: true, url: '/api/docker/file-browser/', reason: null } })
     render(<Dashboard />)

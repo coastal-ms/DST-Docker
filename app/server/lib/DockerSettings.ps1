@@ -108,6 +108,70 @@ function Get-DuneDockerMapSettings {
         fields=@(Get-DuneDockerMapSettingFields -File $File -Raw ([string]$reply.data.raw))}
 }
 
+function Complete-DuneDockerLandclaimSettings {
+    param([AllowEmptyString()][string]$Raw, [object[]]$Updates, [string]$Ip)
+
+    $globalKey = 'm_MaxNumLandclaimSegments'
+    $mapKey = 'm_MaxLandclaimSegmentsPerMap'
+    $section = $script:DuneGcSecBuilding
+    if (-not ($Updates | Where-Object { $_.section -eq $section -and $_.key -in @($globalKey, $mapKey) })) {
+        return $Raw
+    }
+
+    $effective = Get-DuneIniEffective -Raw $Raw
+    $global = ([string]$effective["$section||$globalKey"]).Trim()
+    $mapList = ([string]$effective["$section||$mapKey"]).Trim()
+    $useDefaults = -not $mapList
+    if (-not $global -or $useDefaults) {
+        try { $defaults = Get-DuneIniEffective -Raw ([string](Get-DuneGameConfigDefaults -Ip $Ip).game) }
+        catch { $defaults = @{} }
+        if (-not $global) {
+            $global = ([string]$defaults["$section||$globalKey"]).Trim()
+            if (-not $global) { $global = [string]($script:DuneGameConfigSchema | Where-Object Key -eq $globalKey).Default }
+        }
+        if ($useDefaults) { $mapList = ([string]$defaults["$section||$mapKey"]).Trim() }
+    }
+    $count = 0
+    if ($global -notmatch '^[1-9][0-9]*$' -or -not [int]::TryParse($global, [ref]$count)) {
+        throw 'Enter a positive whole number for the global landclaim segment limit.'
+    }
+
+    $maps = @('HaggaBasin', 'PolarCap_1', 'DeepDesert')
+    $metadataSection = 'DST.LandclaimSegments'
+    $metadataKey = 'InheritedLandclaimSegments'
+    $previous = ([string]$effective["$metadataSection||$metadataKey"]) -split ','
+    $entryPattern = '\(\s*\(\s*Name\s*=\s*"([^"]+)"\s*\)\s*,\s*([0-9]+)\s*\)'
+    $seen = @{}
+    $entries = [Collections.Generic.List[string]]::new()
+    if ($mapList -and $mapList -notmatch '^\(\s*\)$') {
+        if ($mapList -notmatch "^\(\s*$entryPattern(?:\s*,\s*$entryPattern)*\s*\)$") {
+            throw 'Review the landclaim map overrides in UserGame.ini before saving.'
+        }
+        foreach ($entry in [regex]::Matches($mapList, $entryPattern, 'IgnoreCase')) {
+            $id = $entry.Groups[1].Value
+            $limit = $entry.Groups[2].Value
+            if ($seen.ContainsKey($id) -or -not [int]::TryParse($limit, [ref]$count) -or $count -lt 1) {
+                throw 'Each landclaim map needs a unique name and a positive whole-number limit.'
+            }
+            $seen[$id] = $true
+            if (($useDefaults -and $id -in $maps) -or ($id -in $maps -and ("$($id):$limit" -in $previous))) { continue }
+            $entries.Add($entry.Value)
+        }
+    }
+
+    $inherited = [Collections.Generic.List[string]]::new()
+    $explicit = @($entries | ForEach-Object { [regex]::Match($_, $entryPattern, 'IgnoreCase').Groups[1].Value })
+    foreach ($id in $maps) {
+        if ($id -in $explicit) { continue }
+        $entries.Add(('((Name="{0}"), {1})' -f $id, $global))
+        $inherited.Add("$($id):$global")
+    }
+    return ConvertTo-DuneIniManaged -Raw $Raw -QuotedKeys (Get-DuneGameConfigQuotedKeys) -Updates @(
+        @{section=$section;key=$mapKey;value=('(' + ($entries -join ', ') + ')')}
+        @{section=$metadataSection;key=$metadataKey;value=($inherited -join ',');remove=($inherited.Count -eq 0)}
+    )
+}
+
 function Save-DuneDockerMapSettings {
     param([hashtable]$Request)
     if($Request.file -notin @('game','engine','server') -or $Request.target -isnot [string] -or $Request.revision -notmatch '^[a-f0-9]{64}$'){
@@ -146,6 +210,9 @@ function Save-DuneDockerMapSettings {
             })
             $raw=ConvertTo-DuneIniManaged -Raw $raw -Updates $updates -QuotedKeys (Get-DuneGameConfigQuotedKeys)
         }
+    }
+    if ($Request.file -eq 'game' -and -not $Request.inherit) {
+        $raw = Complete-DuneDockerLandclaimSettings -Raw $raw -Updates $updates -Ip docker
     }
     $reply=Invoke-DuneDockerManager -Request @{action='map-settings.write';target=$Request.target;file=$Request.file;
         revision=$Request.revision;raw=$raw;inherit=$Request.inherit}

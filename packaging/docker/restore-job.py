@@ -47,6 +47,11 @@ def counts(name):
     return json.loads(sql(name,"SELECT json_build_object('duneTables',(SELECT count(*) FROM information_schema.tables WHERE table_schema='dune' AND table_type='BASE TABLE'),'duneViews',(SELECT count(*) FROM information_schema.views WHERE table_schema='dune'),'partitions',(SELECT count(*) FROM dune.world_partition),'players',(SELECT count(*) FROM dune.player_state))"))
 
 
+def partition_identities(database):
+    rows=json.loads(sql(database,"SELECT coalesce(json_agg(json_build_array(partition_id,map,dimension_index)),'[]') FROM dune.world_partition"))
+    return {tuple(row) for row in rows}
+
+
 def update_staged_schema(stage, host):
     # The stage name comes from the operation ID, never from the uploaded file.
     # Use the updater bundled with the destination's installed game package.
@@ -139,15 +144,26 @@ def main():
         if digest(source)!=expected:raise ValueError('The selected backup changed during restore verification.')
         result['restored']=restored
         if os.environ.get('DST_UPDATE_STAGED_SCHEMA')=='1':
+            existing_partitions=partition_identities(stage)
             checkpoint(result,'updating-staged-schema')
             update_staged_schema(stage,host)
             migrated=counts(stage)
-            if any(migrated[key]!=restored[key] for key in ('players','partitions')):
-                raise ValueError('The staged game update changed the player or partition count. The active world was preserved.')
+            if migrated['players']!=restored['players'] or not existing_partitions.issubset(partition_identities(stage)):
+                raise ValueError('The staged game update changed existing player or partition data. The active world was preserved.')
             if int(sql(stage,'SET ROLE dune; SELECT count(*) FROM dune.player_state').splitlines()[-1])!=migrated['players']:
                 raise ValueError('The game account could not read the updated staging database.')
             result['updatedSchema']=migrated
             restored=migrated
+            partition_sql=Path('/tmp/dst-partition-upgrade.sql')
+            if partition_sql.is_file():
+                checkpoint(result,'reconciling-staged-partitions')
+                run('psql','-X','-d',stage,'-v','ON_ERROR_STOP=1','-f',str(partition_sql))
+                reconciled=counts(stage)
+                if (reconciled['partitions']<restored['partitions']
+                        or any(reconciled[key]!=restored[key] for key in ('players','duneTables','duneViews'))):
+                    raise ValueError('Staged map reconciliation changed existing world data. The active world was preserved.')
+                result['addedPartitions']=reconciled['partitions']-restored['partitions']
+                restored=reconciled
         checkpoint(result,'stage-verified')
         if fault=='before-promotion':raise RuntimeError('Injected qualification failure before promotion.')
         result['connectionsFenced']=True;checkpoint(result,'fencing-connections')

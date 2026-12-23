@@ -258,17 +258,20 @@ class ManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Stop the gateway'):manager.start_services(state,engine,publish_gateway=False)
         engine.lifecycle.assert_not_called()
 
-    def test_staged_start_uses_existing_swap_and_starts_each_map_before_opening_the_gateway(self):
+    def test_staged_start_orders_core_optional_and_deep_desert_with_existing_swap(self):
         from contextlib import ExitStack
         gib = manager.resource_policy.GIB
         state = {'id': 'a'*32, 'services': {
             name: {'id': name, 'phase': 'prepared'}
-            for name in ('gateway','director','text-router','game-1','game-2')},
+            for name in ('gateway','director','text-router','game-1','game-2','game-41','game-8')},
             'memorySwap': {'enabled': True, 'perServerGiB': 2},
             'memoryBalancingEnabled': True,
             'worldPlan': {'maps': [
-                {'map': 'Hagga', 'partitions': [1], 'initialReplicas': 1, 'memoryBytes': 12*gib},
-                {'map': 'Overmap', 'partitions': [2], 'initialReplicas': 1, 'memoryBytes': 2*gib}]}}
+                {'map': 'DeepDesert_1', 'partitions': [8], 'initialReplicas': 1, 'memoryBytes': 14*gib},
+                {'map': 'Survival_1', 'partitions': [1], 'initialReplicas': 1, 'memoryBytes': 12*gib},
+                {'map': 'Overmap', 'partitions': [2], 'initialReplicas': 1, 'memoryBytes': 2*gib},
+                {'map': 'PolarCap_1', 'partitions': [41], 'initialReplicas': 1, 'memoryBytes': 4*gib},
+                {'map': 'AnotherDynamicMap', 'partitions': [99], 'initialReplicas': 0, 'memoryBytes': 4*gib}]}}
         engine = Mock(spec=manager.Engine)
         engine.assert_owned.return_value = {'State': {'Status': 'exited'}}
         starts = []
@@ -278,15 +281,37 @@ class ManagerTests(unittest.TestCase):
                          'wait_for_update_queues','prepare_map_observers','prepare_file_browser',
                          'prepare_settings_service','public_state'):
                 patches.enter_context(patch.object(manager, name))
+            patches.enter_context(patch.object(manager, 'repair_startup_partitions',
+                side_effect=lambda *_: starts.append(('partitions', 'verified'))))
             patches.enter_context(patch.object(manager.director_settings,'deploy_before_start'))
             patches.enter_context(patch.object(manager.regis_compatibility,'assert_prepared_images'))
             patches.enter_context(patch.object(manager.resource_policy, 'host_capacity', side_effect=[
-                {'availableBytes': 12*gib, 'swapFreeBytes': 3*gib}, {'availableBytes': 6*gib, 'swapFreeBytes': gib}]))
+                {'availableBytes': 6*gib, 'swapFreeBytes': gib}, {'availableBytes': 12*gib, 'swapFreeBytes': 3*gib},
+                {'availableBytes': 10*gib, 'swapFreeBytes': 0}, {'availableBytes': 18*gib, 'swapFreeBytes': 0}]))
             patches.enter_context(patch.object(manager, 'wait_for_maintenance_map',
                 side_effect=lambda _, __, partition: starts.append((f'game-{partition}', 'ready'))))
             manager.start_services(state, engine)
-        self.assertEqual(starts,[('text-router','start'),('director','start'),('game-1','start'),
-                                 ('game-1','ready'),('game-2','start'),('game-2','ready'),('gateway','start')])
+        self.assertEqual(starts,[('partitions','verified'),('text-router','start'),('director','start'),('game-2','start'),
+                                 ('game-2','ready'),('game-1','start'),('game-1','ready'),('gateway','start'),
+                                 ('game-41','start'),('game-41','ready'),('game-8','start'),('game-8','ready')])
+
+    def test_startup_repairs_sparse_partition_ids_without_rewriting_existing_maps(self):
+        rows = [
+            {'id': identifier, 'map': name, 'dimension': 0, 'definition': {}, 'blocked': False}
+            for identifier, name in ((1, 'Survival_1'), (41, 'PolarCap_1'), (99, 'FutureMap'))
+        ]
+        state = {'id': 'a'*32, 'database': {'id': 'db'}, 'worldPlan': {'templateSha256': 'fixture'},
+                 'partitionPlan': {'sha256': 'fixture', 'rows': rows}}
+        engine = Mock(spec=manager.Engine)
+        engine.exec_internal.return_value = '[[1,"Survival_1",0]]'
+        manager.repair_startup_partitions(state, engine)
+        self.assertIn("VALUES(41,'PolarCap_1'", engine.exec_internal.call_args.args[3][-1])
+        self.assertIn("VALUES(99,'FutureMap'", engine.exec_internal.call_args.args[3][-1])
+        self.assertIn('ON CONFLICT(partition_id) DO NOTHING', engine.exec_internal.call_args.args[3][-1])
+        engine.exec_internal.reset_mock()
+        engine.exec_internal.return_value = '[[1,"Survival_1",0],[41,"PolarCap_1",0],[99,"FutureMap",0]]'
+        manager.repair_startup_partitions(state, engine)
+        engine.exec_internal.assert_called_once()
 
     def test_existing_director_gets_a_stable_private_signing_secret_before_start(self):
         engine=Mock(spec=manager.Engine)

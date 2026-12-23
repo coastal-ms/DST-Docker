@@ -69,4 +69,24 @@ Describe 'Per-map settings use the selected scope and established writers' {
         @($fields|Where-Object {$_.structKey -or $_.consoleVar}).Count | Should -Be 0
         @($fields|Where-Object {$_.key -match 'password|token|secret'}).Count | Should -Be 0
     }
+
+    It 'updates inherited landclaim limits while preserving explicit map limits and vertical limits' {
+        $section = $script:DuneGcSecBuilding
+        $script:raw = @"
+[$section]
+m_MaxNumLandclaimSegments=6
+m_MaxLandclaimSegmentsPerMap=(((Name="PolarCap_1"), 9), ((Name="DeepDesert"), 6), ((Name="FutureMap"), 3))
+m_MaxVerticalLandclaimSegments=2
+
+[DST.LandclaimSegments]
+InheritedLandclaimSegments=DeepDesert:6
+"@
+        $saveRequest = @{target='global';file='game';revision=$script:revision;updates=@{"$section||m_MaxNumLandclaimSegments"='24'};inherit=$false}
+        Save-DuneDockerMapSettings $saveRequest | Out-Null
+        $settings = Get-DuneIniEffective -Raw $script:raw
+        $settings["$section||m_MaxNumLandclaimSegments"] | Should -Be '24'
+        $settings["$section||m_MaxLandclaimSegmentsPerMap"] | Should -BeExactly '(((Name="PolarCap_1"), 9), ((Name="FutureMap"), 3), ((Name="HaggaBasin"), 24), ((Name="DeepDesert"), 24))'
+        $settings["$section||m_MaxVerticalLandclaimSegments"] | Should -Be '2'
+        $settings['DST.LandclaimSegments||InheritedLandclaimSegments'] | Should -Be 'HaggaBasin:24,DeepDesert:24'
+    }
 }

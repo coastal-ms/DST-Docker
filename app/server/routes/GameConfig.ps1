@@ -378,6 +378,14 @@ Register-DuneRoute -Method PUT -Path '/api/gameconfig' -Handler {
         $keys = if ($updates -is [hashtable]) { $updates.Keys } else { $updates.PSObject.Properties.Name }
         foreach ($k in $keys) {
             $v = if ($updates -is [hashtable]) { $updates[$k] } else { $updates.$k }
+            if ($env:DST_HOSTING_BACKEND -eq 'docker' -and $k -eq 'InheritedLandclaimSegments') {
+                if ('m_MaxLandclaimSegmentsPerMap' -notin $keys -or "$v" -ne '') {
+                    Write-DuneError -Response $res -Status 400 -Message 'Landclaim inheritance can be reset only with an explicit map list.'
+                    return
+                }
+                $structured.Add(@{file='game';section='DST.LandclaimSegments';key=$k;value='';remove=$true})
+                continue
+            }
             if (-not $schemaMap.ContainsKey($k)) {
                 if (-not (Test-DuneAdvancedCvarKey -Key $k)) { continue }
                 $schemaMap[$k] = @{ file = 'engine'; section = $script:DuneGcSecConsole }
@@ -440,7 +448,7 @@ Register-DuneRoute -Method PUT -Path '/api/gameconfig' -Handler {
 
         $body = @{
             ok          = $true
-            applied     = $structured.Count
+            applied     = @($structured | Where-Object { $_.section -ne 'DST.LandclaimSegments' }).Count
             source      = $cfg.source
             game        = $cfg.game
             engine      = $cfg.engine
