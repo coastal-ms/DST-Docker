@@ -21,6 +21,29 @@ class RecordingEngine(engine.Engine):
 
 
 class EngineTests(unittest.TestCase):
+    def test_director_retries_shorter_tail_without_accepting_stale_or_false_ready(self):
+        now=time.time()
+        def frame(at,ready):
+            data=('Received server state: '+json.dumps(dict(partitionId=2,reportTimestamp=at,ready=ready,players=[]))).encode()
+            return bytes([1,0,0,0])+struct.pack('>I',len(data))+data
+        client=RecordingEngine({'io.dst.managed':'true','io.dst.project':'a'*32,'io.dst.component':'director'})
+        for responses, expected in [
+            ([b'',frame(now,True)], True),
+            ([OSError(),frame(now,False)], False),
+            ([b'bad',frame(now-90,True),b'',b''], None),
+            ([b'',b'',b'',frame(now,True)], True),
+        ]:
+            with self.subTest(expected=expected), patch.object(engine,'EngineConnection') as factory:
+                conn=factory.return_value
+                response=conn.getresponse.return_value
+                response.status=200
+                response.read.side_effect=responses
+                result=client.game_heartbeats('own','a'*32)
+                self.assertIs(result.get(2,{}).get('ready'),expected)
+                self.assertEqual([call.args[1].split('tail=')[1] for call in conn.request.call_args_list],
+                                 ['3000','500','100','20'][:len(responses)])
+                self.assertEqual(conn.close.call_count,len(responses))
+
     def test_backup_export_recovers_a_removed_manager_image_with_a_qualified_helper(self):
         project = 'a' * 32
         request = {'id': 'b' * 32, 'name': 'backup-123-12345678.dump',

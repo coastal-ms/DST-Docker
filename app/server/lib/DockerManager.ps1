@@ -14,6 +14,9 @@ function Get-DuneDockerGamePhase {
     if($Service.state -eq 'restarting'){return 'Starting'}
     if($starting -and ($Service.state -eq 'created' -or -not $Service.startedAt -or
         ($Operation.startedAt -and [double]$Service.startedAt -lt [double]$Operation.startedAt))){return 'Queued'}
+    if($Operation.phase -eq 'failed' -and $Operation.action -in @('services.start','services.restart') -and
+        $Operation.waitingForMap -and $Operation.startedAt -and -not $stopping -and
+        ($Service.state -eq 'created' -or -not $Service.startedAt -or [double]$Service.startedAt -lt [double]$Operation.startedAt)){return 'Pending'}
     if($Service.state -eq 'created'){return 'Pending'}
     if($stopping){return 'Stopped'}
     return 'Failed'

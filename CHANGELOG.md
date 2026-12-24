@@ -1,5 +1,10 @@
 # DST Docker changelog
 
+## [1.1.18]
+
+- Recover fresh map readiness reports when older Director log entries cannot be read after a restart.
+- Identify the map holding up startup and show unstarted maps as pending if the wait fails.
+
 ## [1.1.17]
 
 - Edit in-game settings by map in Server Settings. Additional settings have their own list and search.
