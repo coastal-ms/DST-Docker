@@ -113,6 +113,7 @@ export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = 
     try {
       const result = await api<Snapshot>('/api/docker/map-settings', { method: 'PUT', body: JSON.stringify({ target, file, revision: snapshot.revision, updates: changes, inherit }) })
       setSnapshot(result); setValues(valuesFrom(result))
+      if (global && file === 'game') window.dispatchEvent(new Event('dst:server-settings-saved'))
       drafts.current.delete(draftKey(target, file))
       setMessage(global ? `${fileNames[file]} saved as Global defaults. Maps without their own copy use these values at their next start.` : `${fileNames[file]} saved for ${label}. ${result.pendingRestart ? 'Pending restart: this map will read the saved file at its next start.' : 'No restart is pending.'}`)
       try { sessionStorage.removeItem(draftKey(target, file)) } catch { /* Storage may be disabled. */ }

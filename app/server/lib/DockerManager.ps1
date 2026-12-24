@@ -2,16 +2,20 @@ function Get-DuneDockerGamePhase {
     param($Service,$Operation)
     $partition=[int]([string]$Service.component).Substring(5)
     $active=$Operation.phase -eq 'running'
+    $starting=$active -and ($Operation.action -in @('services.start','services.restart') -or
+        ($Operation.action -in @('maps.start','maps.restart') -and $Operation.partition -eq $partition))
     $stopping=$Service.desiredState -eq 'stopped' -or ($active -and ($Operation.action -eq 'services.stop' -or ($Operation.action -eq 'maps.stop' -and $Operation.partition -eq $partition)))
     if($Service.state -in @('running','restarting') -and $stopping){return 'Unloading'}
     if($Service.state -eq 'running'){
         if($Service.gameReady -eq $true){return 'Running'}
-        if($active -and ($Operation.action -eq 'services.start' -or ($Operation.action -in @('maps.start','maps.restart') -and $Operation.partition -eq $partition))){return 'Loading'}
+        if($starting){return 'Starting'}
         return 'Configuring'
     }
-    if($Service.state -eq 'restarting'){return 'Loading'}
+    if($Service.state -eq 'restarting'){return 'Starting'}
+    if($starting -and ($Service.state -eq 'created' -or -not $Service.startedAt -or
+        ($Operation.startedAt -and [double]$Service.startedAt -lt [double]$Operation.startedAt))){return 'Queued'}
     if($Service.state -eq 'created'){return 'Pending'}
-    if($active -and $Operation.action -eq 'maps.restart' -and $Operation.partition -eq $partition){return 'Loading'}
+    if($stopping){return 'Stopped'}
     return 'Failed'
 }
 
@@ -245,7 +249,8 @@ function Get-DuneDockerStatus {
     $databaseStatus=if(-not $metadata.database){'Not configured'}elseif($metadata.database.state -in @('created','exited')){'Stopped'}elseif($metadata.database.state -eq 'restarting'){'Starting'}elseif($databaseReady){'Ready'}elseif($metadata.database.state -eq 'running'){if($metadata.database.health){[string]$metadata.database.health}else{'Unknown'}}else{if($metadata.database.state){[string]$metadata.database.state}else{'Unknown'}}
     $allReady=$connected -and $coreRunning -and $queuesHealthy -and $databaseReady -and $expectedGames.Count-gt 0 -and @($expectedGames | Where-Object { $_.ready-ne'True' }).Count-eq 0
     $activeServices=@($metadata.services | Where-Object {$_.state -in @('running','restarting')}).Count -gt 0
-    $state=if(-not $connected){'unknown'}elseif($metadata.operation.phase-eq'running'-and $metadata.operation.action-eq'services.stop'){'stopping'}elseif($metadata.desiredState-eq'stopped'){if($activeServices){'stopping'}else{'stopped'}}elseif($allReady){'running'}elseif($coreRunning){'starting'}else{'unknown'}
+    $starting=$metadata.operation.phase -eq 'running' -and $metadata.operation.action -in @('services.start','services.restart')
+    $state=if(-not $connected){'unknown'}elseif($metadata.operation.phase-eq'running'-and $metadata.operation.action-eq'services.stop'){'stopping'}elseif($allReady){'running'}elseif($starting){'starting'}elseif($metadata.desiredState-eq'stopped'){if($activeServices){'stopping'}else{'stopped'}}elseif($coreRunning){'starting'}else{'unknown'}
     if($state -in @('stopping','stopped')){
         foreach($game in $games){$game.phase=if($state -eq 'stopping'){'Stopping'}else{'Stopped'};$game.ready='False'}
     }

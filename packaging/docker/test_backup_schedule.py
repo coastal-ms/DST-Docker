@@ -162,6 +162,10 @@ class WorkerTests(unittest.TestCase):
         with (patch.dict(manager.os.environ, {'HOSTNAME': 'manager'}), patch.object(manager, 'save'),
               patch.object(manager, 'assets_state', return_value=assets), patch.object(manager, 'atomic'),
               patch.object(manager, 'stop_services'), patch.object(manager, 'finish_restore'),
+              patch.object(manager, 'read_template', return_value={'partitions': [
+                  {'id': 41, 'map': 'PolarCap_1', 'dimension': 0, 'definition': {}, 'blocked': False},
+                  {'id': 99, 'map': 'FutureMap', 'dimension': 0, 'definition': {}, 'blocked': False},
+              ]}),
               patch.object(manager.Path, 'read_text', return_value='restore helper'),
               patch.object(manager.time, 'time', return_value=at('2026-11-09T09:01:00'))):
             manager.restore_backup(state, engine, backup_id, 'RESTORE')
@@ -169,6 +173,10 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(state['restore']['beforeName'], name)
         self.assertEqual(engine.create_restore_job.call_args.args[-2], name)
         self.assertTrue(engine.create_restore_job.call_args.kwargs['update_staged_schema'])
+        sql = engine.create_restore_job.call_args.kwargs['partition_sql']
+        self.assertIn("VALUES(41,'PolarCap_1'", sql)
+        self.assertIn("VALUES(99,'FutureMap'", sql)
+        self.assertIn('ON CONFLICT(partition_id) DO NOTHING', sql)
 
     def test_stopped_database_does_not_start_any_container_or_consume_the_slot(self):
         state=self.state();engine=Mock(spec=manager.Engine)

@@ -111,6 +111,16 @@ class SettingsAdapterTests(unittest.TestCase):
                 with self.assertRaises(ValueError):manager.dispatch({'action':'settings.read','file':'game'},self.engine)
                 prepare.assert_not_called();client.assert_not_called()
 
+    def test_running_helper_can_read_saved_settings_while_operations_block_writes(self):
+        snapshot={'raw':'Manual=42\n','revision':'a'*64,'fileExists':True}
+        self.state.update(operation={'phase':'running'},settingsService={'id':'owned-helper'})
+        self.engine.assert_owned.return_value.update(State={'Status':'running'},Image='own-helper-image')
+        with patch('manager.project_state',return_value=self.state),patch('manager.prepare_settings_service') as prepare,patch('manager.settings_client.request',return_value={'ok':True,'data':snapshot}):
+            self.assertEqual(manager.dispatch({'action':'settings.read','file':'game'},self.engine),snapshot)
+            with self.assertRaises(manager.OperationBusyError):
+                manager.dispatch({'action':'settings.write','file':'game'},self.engine)
+            prepare.assert_not_called()
+
     def test_read_rejects_paths_before_start_and_bounds_socket_readiness_wait(self):
         with patch('manager.prepare_settings_service') as prepare,patch('manager.settings_client.request',side_effect=FileNotFoundError()) as client,patch('manager.time.monotonic',side_effect=[0,6]):
             for key in ['../game',None,[]]:

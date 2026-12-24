@@ -52,10 +52,15 @@ import { DeepDesertPvpCard } from './gameconfig/DeepDesertPvpCard'
 import { BaseBackupGuardPanel } from './gameconfig/BaseBackupGuardPanel'
 import { isLocalViewer } from '../util/viewer'
 import { useSettingsDraft } from './gameconfig/settingsApplyContext'
+import {
+  LANDCLAIM_GLOBAL_KEY, LANDCLAIM_MAP_KEY, LANDCLAIM_MAPS, LANDCLAIM_METADATA_KEY, LANDCLAIM_METADATA_SECTION,
+  explicitLandclaimSegments, readLandclaimEntries, resolveLandclaimSegments,
+} from './gameconfig/landclaimSegments'
 import { LabSaveReview } from './gameconfig/LabSaveReview'
 
 export const EXPERIMENTAL_BLOCKED_DEFAULT_TARGETS = new Set([
   'game||/script/dunesandbox.timeofdaysettings||m_starttime',
+  `game||${LANDCLAIM_METADATA_SECTION.toLowerCase()}||${LANDCLAIM_METADATA_KEY.toLowerCase()}`,
   'game||/script/dunesandbox.buildingsettings||m_maxlandclaimverticallevelspermap',
 ])
 
@@ -713,11 +718,15 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
     const out: Record<string, string> = {}
     for (const cat of cats ?? []) {
       for (const f of cat?.fields ?? []) {
-        if (f?.key) out[f.key] = currentValue(data, f)
+        if (!f?.key) continue
+        const value = currentValue(data, f)
+        out[f.key] = dockerEdition && !experimentalPage && f.key === LANDCLAIM_MAP_KEY
+          ? explicitLandclaimSegments(value, data?.game.effective?.[`${LANDCLAIM_METADATA_SECTION}||${LANDCLAIM_METADATA_KEY}`] ?? '')
+          : value
       }
     }
     return out
-  }, [])
+  }, [dockerEdition, experimentalPage])
 
   const loadAll = useCallback(async () => {
     setLoadState('loading')
@@ -752,7 +761,9 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
 
   useEffect(() => {
     if (!dockerEdition) return
-    const refreshSaved = () => { void loadAll() }
+    const refreshSaved = () => {
+      if (!unsavedDraft.current) void loadAll()
+    }
     window.addEventListener('dst:server-settings-saved', refreshSaved)
     return () => window.removeEventListener('dst:server-settings-saved', refreshSaved)
   }, [dockerEdition, loadAll])
@@ -836,6 +847,11 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
     }
     return keys
   }, [values, originals, removedKeys])
+
+  const landclaimFields = schema?.find(group => group.category === 'Building')?.fields
+  const inheritedLandclaimLimit = dockerEdition && !experimentalPage
+    ? values[LANDCLAIM_GLOBAL_KEY]?.trim() || landclaimFields?.find(field => field.key === LANDCLAIM_GLOBAL_KEY)?.default
+    : undefined
 
   const loadedExperimentalFields = useMemo(
     () => {
@@ -1155,6 +1171,10 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
     try {
       const updates: Record<string, string> = {}
       for (const k of dirtyKeys) updates[k] = values[k] ?? ''
+      if (dockerEdition && Object.hasOwn(updates, LANDCLAIM_MAP_KEY)) {
+        // The specialized editor submits only explicit map overrides.
+        updates[LANDCLAIM_METADATA_KEY] = ''
+      }
       let localSaved = false
       if (propagationItems.length > 0) {
         const localResult = await saveLabLocal(propagationItems)
@@ -1881,6 +1901,8 @@ export function GameConfig({ mode = 'standard', embedded = false, section = 'adv
                         isSet={hasOverride(cfg, f)}
                         isCustom={isCustomized(cfg, f)}
                         defaultValue={fieldDefault(f)}
+                        inheritedLandclaimLimit={f.key === LANDCLAIM_MAP_KEY ? inheritedLandclaimLimit : undefined}
+                        savedLandclaimMapValue={f.key === LANDCLAIM_MAP_KEY ? liveValue(cfg, f) : undefined}
                         managed={cfg ? sectionIsManaged(cfg, f) : false}
                         fixedHeight={experimentalPage}
                       />
@@ -2350,6 +2372,8 @@ type FieldRowProps = {
   defaultValue: string
   managed: boolean
   fixedHeight?: boolean
+  inheritedLandclaimLimit?: string
+  savedLandclaimMapValue?: string
 }
 
 // Human-friendly rendering of a raw default value for the grayed "Default:" line.
@@ -2378,30 +2402,16 @@ function polarLandclaimDefault(key: string): number | undefined {
   if (key === 'm_MaxLandclaimVerticalLevelsPerMap') return 3
 }
 
-const LANDCLAIM_MAP_ENTRY = String.raw`\(\s*\(\s*Name\s*=\s*"([^"]+)"\s*\)\s*,\s*(\d+)\s*\)`
-const LANDCLAIM_MAP_LIST = new RegExp(String.raw`^\s*\(\s*${LANDCLAIM_MAP_ENTRY}(?:\s*,\s*${LANDCLAIM_MAP_ENTRY})*\s*\)\s*$`, 'i')
-const LANDCLAIM_MAPS = [
-  { id: 'HaggaBasin', label: 'Hagga Basin' },
-  { id: 'PolarCap_1', label: 'Polar Sink' },
-  { id: 'DeepDesert', label: 'Deep Desert' },
-]
-
-function readLandclaimEntries(raw: string): { id: string; limit: string; raw: string }[] | undefined {
-  if (!raw.trim() || /^\(\s*\)$/.test(raw.trim())) return []
-  if (!LANDCLAIM_MAP_LIST.test(raw)) return undefined
-  const entries = Array.from(raw.matchAll(new RegExp(LANDCLAIM_MAP_ENTRY, 'gi')), ([text, id, limit]) => ({ id, limit, raw: text }))
-  if (new Set(entries.map(entry => entry.id.toLowerCase())).size !== entries.length) return undefined
-  return entries
-}
-
-function LandclaimMapInputs({ value, defaultValue, field, disabled, onChange, inputClass }: {
+function LandclaimMapInputs({ value, defaultValue, field, disabled, onChange, inputClass, inheritedLimit, canStageInheritance }: {
   value: string; defaultValue: string; field: GameConfigField; disabled: boolean
-  onChange: FieldRowProps['onChange']; inputClass: string
+  onChange: FieldRowProps['onChange']; inputClass: string; inheritedLimit?: string; canStageInheritance: boolean
 }) {
   const [emptyInput, setEmptyInput] = useState<string | null>(null)
   const defaults = readLandclaimEntries(defaultValue) ?? []
   const entries = readLandclaimEntries(value)
-  const activeEntries = value.trim() ? entries : defaults
+  const activeEntries = value.trim() ? entries : inheritedLimit
+    ? defaults.filter(entry => !LANDCLAIM_MAPS.some(map => map.id.toLowerCase() === entry.id.toLowerCase()))
+    : defaults
   const values = new Map(activeEntries?.map(entry => [entry.id.toLowerCase(), entry.limit]))
   const defaultLimits = new Map(defaults.map(entry => [entry.id.toLowerCase(), entry.limit]))
   const horizontal = field.key === 'm_MaxLandclaimSegmentsPerMap'
@@ -2418,7 +2428,7 @@ function LandclaimMapInputs({ value, defaultValue, field, disabled, onChange, in
     const result = activeEntries.map((entry, i) =>
       i === index ? (limit ? `((Name="${entry.id}"), ${limit})` : '') : entry.raw).filter(Boolean)
     if (index < 0 && limit) result.push(`((Name="${id}"), ${limit})`)
-    if (result.length) onChange(`(${result.join(', ')})`)
+    if (result.length || inheritedLimit) onChange(`(${result.join(', ')})`)
     else onChange('', true)
   }
   return (
@@ -2428,7 +2438,8 @@ function LandclaimMapInputs({ value, defaultValue, field, disabled, onChange, in
           {maps.map(map => {
             const key = map.id.toLowerCase()
             const limit = values.get(key)
-            const defaultLimit = defaultLimits.get(key)
+            const inheritsGlobal = !!inheritedLimit && LANDCLAIM_MAPS.some(known => known.id === map.id)
+            const defaultLimit = inheritsGlobal ? inheritedLimit : defaultLimits.get(key)
             return <div key={map.id} className="space-y-1">
               <label className="block space-y-1 text-sm">
                 <span>{map.label}</span>
@@ -2444,14 +2455,18 @@ function LandclaimMapInputs({ value, defaultValue, field, disabled, onChange, in
                   }}
                   className={inputClass} />
               </label>
-              {limit !== undefined && limit !== defaultLimit && (
+              {inheritsGlobal && limit === undefined && <p className="text-xs text-text-muted">Inherits global limit</p>}
+              {limit !== undefined && (inheritsGlobal || limit !== defaultLimit) && (
                 <button type="button" disabled={disabled} className="btn-secondary text-xs"
-                  aria-label={`Reset ${map.label} to default`} onClick={() => update(map.id, defaultLimit)}>Use default</button>
+                  aria-label={`Reset ${map.label} to ${inheritsGlobal ? 'global limit' : 'default'}`}
+                  onClick={() => update(map.id, inheritsGlobal ? undefined : defaultLimit)}>{inheritsGlobal ? 'Use global limit' : 'Use default'}</button>
               )}
             </div>
           })}
         </div>
       ) : <p className="text-xs text-warning">{horizontal ? 'The existing map list needs manual review. Edit it under Advanced INI value.' : 'Review the existing map list in UserGame.ini.'}</p>}
+      {canStageInheritance && <button type="button" disabled={disabled} className="btn-secondary text-xs"
+        onClick={() => onChange(value, true)}>Stage inherited limits</button>}
       <p className="text-xs text-text-muted">{horizontal ? 'Enter the total for each map, including the original segment.' : 'Enter the Polar Sink total, including the base level.'} {import.meta.env.VITE_DST_EDITION === 'docker' ? 'Save and restart the server, then follow Player compatibility instructions to match the setting on player PCs.' : 'Review & Apply, then apply matching values in Player compatibility. Changes take effect after restart.'}</p>
       {horizontal && <details open={entries ? undefined : true}>
         <summary className="cursor-pointer text-xs text-text-muted">Advanced INI value</summary>
@@ -2473,10 +2488,12 @@ export function formatCoriolisCycleStartHour(utcHour: number, timezoneOffsetMinu
   return `${displayHour}:${String(localMinute).padStart(2, '0')} ${suffix} local (${utc} GMT/UTC)`
 }
 
-export function FieldRow({ field, value, onChange, disabled, isDirty, isSet, isCustom, defaultValue, managed, fixedHeight = false }: FieldRowProps) {
+export function FieldRow({ field, value, onChange, disabled, isDirty, isSet, isCustom, defaultValue, managed, fixedHeight = false, inheritedLandclaimLimit, savedLandclaimMapValue }: FieldRowProps) {
   const [copyStatus, setCopyStatus] = useState('')
   const polarDefault = polarLandclaimDefault(field.key)
   const isPolarLandclaim = polarDefault !== undefined
+  const resolvedLandclaim = inheritedLandclaimLimit ? resolveLandclaimSegments(value, defaultValue, inheritedLandclaimLimit) : undefined
+  const canStageInheritance = !isDirty && !!resolvedLandclaim?.metadata && resolvedLandclaim.value !== savedLandclaimMapValue
   const copySetting = async (entry: boolean) => {
     const iniValue = field.quoted && !/^".*"$/.test(value) ? JSON.stringify(value) : value
     try {
@@ -2599,7 +2616,8 @@ export function FieldRow({ field, value, onChange, disabled, isDirty, isSet, isC
 
       {isPolarLandclaim ? (
         <LandclaimMapInputs value={value} defaultValue={defaultValue} field={field}
-          onChange={onChange} disabled={disabled} inputClass={inputBase} />
+          onChange={onChange} disabled={disabled} inputClass={inputBase}
+          inheritedLimit={inheritedLandclaimLimit} canStageInheritance={canStageInheritance} />
       ) : isCoriolisCycleStart ? (
         <select value={value} disabled={disabled} onChange={e => onChange(e.target.value)} className={inputBase}>
           <option value="">(unset)</option>

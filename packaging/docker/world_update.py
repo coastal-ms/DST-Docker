@@ -23,10 +23,10 @@ TERMINAL={'completed','rolled-back','failed-preflight'}
 
 def partition_upgrade_sql(rows):
     """Add new official partitions; retain existing bounds and manual pins."""
-    commands=['BEGIN; SET LOCAL search_path TO dune,public;']
+    commands=['BEGIN; SET LOCAL search_path TO dune,public; LOCK TABLE dune.world_partition IN SHARE ROW EXCLUSIVE MODE;']
     for row in rows:
         name=row['map'].replace("'","''");identifier=int(row['id']);dimension=int(row['dimension'])
-        commands.append("DO $$BEGIN IF EXISTS(SELECT 1 FROM dune.world_partition WHERE partition_id="+str(identifier)+" AND (map<>'"+name+"' OR dimension_index<>"+str(dimension)+")) THEN RAISE EXCEPTION 'Existing partition identity changed; review required'; END IF; END$$;")
+        commands.append("DO $$BEGIN IF EXISTS(SELECT 1 FROM dune.world_partition WHERE partition_id="+str(identifier)+" AND (map IS DISTINCT FROM '"+name+"' OR dimension_index IS DISTINCT FROM "+str(dimension)+")) THEN RAISE EXCEPTION 'Existing partition identity changed; review required'; END IF; END$$;")
         definition=json.dumps(row['definition'],separators=(',',':')).replace("'","''")
         commands.append("INSERT INTO dune.world_partition(partition_id,map,partition_definition,dimension_index,blocked) VALUES("+str(identifier)+",'"+name+"','"+definition+"'::jsonb,"+str(dimension)+","+('true' if row['blocked'] else 'false')+") ON CONFLICT(partition_id) DO NOTHING;")
     commands.append("SELECT setval('dune.world_partition_partition_id_seq',GREATEST((SELECT COALESCE(max(partition_id),1) FROM dune.world_partition),(SELECT last_value FROM dune.world_partition_partition_id_seq))); COMMIT;")

@@ -151,6 +151,7 @@ function survivalHeartbeat(servers: BgGameServer[], loading: boolean, state?: st
   if (state === 'stopped') return { cls: 'text-text-dim', label: 'Stopped', beating: false }
   const sv = findSurvivalServer(servers)
   if (!sv) {
+    if (state === 'starting') return { cls: 'text-warning', label: 'Starting', beating: true }
     if (loading) return { cls: 'text-text-dim', label: 'No signal', beating: false }
     return { cls: 'text-danger', label: 'Not Ready', beating: true }
   }
@@ -158,18 +159,21 @@ function survivalHeartbeat(servers: BgGameServer[], loading: boolean, state?: st
     return { cls: 'text-success', label: 'Ready', beating: true }
   }
   const phase = (sv.phase ?? '').toLowerCase()
-  if (/(start|pending|reconcil|creating|init|progress|updating|provision|scaling|waiting|landscape|physics)/.test(phase)) {
+  if (/(start|queued|configuring|loading|pending|reconcil|creating|init|progress|updating|provision|scaling|waiting|landscape|physics)/.test(phase)) {
     return { cls: 'text-warning', label: 'Starting', beating: true }
   }
   return { cls: 'text-danger', label: 'Not Ready', beating: true }
 }
 
-function HeartbeatSensor({ servers, loading, state }: { servers: BgGameServer[]; loading: boolean; state?: string }) {
-  const hb = survivalHeartbeat(servers, loading, state)
+function HeartbeatSensor({ servers, loading, state, gateway }: { servers: BgGameServer[]; loading: boolean; state?: string; gateway?: string }) {
+  const map = survivalHeartbeat(servers, loading, state)
+  const hb = gateway !== undefined && gateway.toLowerCase() !== 'running' && map.label === 'Ready'
+    ? { cls: 'text-warning', label: 'Waiting for gateway', beating: true }
+    : map
   return (
     <div className="mt-auto pt-2 border-t border-border/30">
       <div className="flex items-center gap-2"
-           title="Login readiness — driven by the Survival_1 map's ready/phase. If it isn't Ready you can't log in. Refreshes every 10s.">
+           title="Login readiness tracks Hagga Basin and, on Docker, the gateway. Refreshes every 10 seconds.">
         <Icon
           name="HeartPulse"
           size={30}
@@ -415,7 +419,7 @@ export function Dashboard() {
           ) : (
             <GameServerList servers={gameServers} />
           )}
-          <HeartbeatSensor servers={gameServers} loading={loading} state={docker ? bgState : undefined} />
+          <HeartbeatSensor servers={gameServers} loading={loading} state={docker ? bgState : undefined} gateway={docker ? bgInfo?.gateway ?? '' : undefined} />
         </CollapsibleCard>
       </section>
 

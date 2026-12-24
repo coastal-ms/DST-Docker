@@ -280,7 +280,7 @@ class Engine:
 
     def create_restore_job(self,project,image,network,state_volume,backup_volume,script,operation,target,name,expected_sha,
                            before_name,expected_counts,qualification=False,fault='',mode='restore',recovery=None,
-                           update_staged_schema=False):
+                           update_staged_schema=False,partition_sql=''):
         if not re.fullmatch(r'[a-f0-9]{32}',project) or not re.fullmatch(r'[a-f0-9]{32}',operation):raise ValueError('Invalid restore identity.')
         if not re.fullmatch(r'registry\.funcom\.com/funcom/self-hosting/seabass-server-db-utils:[A-Za-z0-9_.-]+',image):
             raise ValueError('Restore tools must come from the official package.')
@@ -291,6 +291,8 @@ class Engine:
             raise ValueError('Invalid internal restore mode.')
         if type(update_staged_schema) is not bool or update_staged_schema and mode!='restore':
             raise ValueError('Invalid staged schema update mode.')
+        if partition_sql and not update_staged_schema:
+            raise ValueError('Partition reconciliation requires a staged schema update.')
         if not all(isinstance(value,str) and re.fullmatch(r'(?:backup-[0-9]+-[a-f0-9]{8}\.(?:backup|dump)|sh-[a-z0-9][a-z0-9-]{0,52}-[a-z]{6}-[0-9]{8}-[0-9]{6}\.backup)',value) for value in [name,before_name]):
             raise ValueError('Invalid restore backup name.')
         if not isinstance(expected_sha,str) or not re.fullmatch(r'[a-f0-9]{64}',expected_sha):raise ValueError('Invalid restore checksum.')
@@ -317,7 +319,10 @@ class Engine:
                           'Mounts':[{'Type':'volume','Source':state_volume,'Target':'/run/dst','ReadOnly':True},
                                     {'Type':'volume','Source':backup_volume,'Target':'/backups'}],
                           'LogConfig':{'Type':'json-file','Config':{'max-size':'10m','max-file':'2'}}}})['Id']
-        self.upload_component_files(identifier,project,component,{'tmp/dst-restore.py':{'data':script}})
+        files={'tmp/dst-restore.py':{'data':script}}
+        if partition_sql:
+            files['tmp/dst-partition-upgrade.sql']={'data':partition_sql}
+        self.upload_component_files(identifier,project,component,files)
         return identifier
 
     def game_heartbeats(self,identifier,project):
