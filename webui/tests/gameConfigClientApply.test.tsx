@@ -213,6 +213,16 @@ describe('Game Config advanced client compatibility action', () => {
     expect(onChange).toHaveBeenLastCalledWith('(((Name="HaggaBasin"), 9), ((Name="PolarCap_1"), 3), ((Name="DeepDesert"), 8))')
   })
 
+  it('keeps an explicit Polar Sink exclusion on Docker when Deep Desert is enabled', async () => {
+    vi.stubEnv('VITE_DST_EDITION', 'docker')
+    const key = '/Script/DuneSandbox.BuildingSettings||m_BaseBackupToolMapRestriction'
+    const saved = '((Name="HaggaBasin"), (Name="DeepDesert"), (Name="Editor_Default"))'
+    vi.mocked(getGameConfig).mockResolvedValue({ ...config, game: fileBundle('game', { [key]: saved }) })
+    render(<GameConfig />)
+    expect(await screen.findByDisplayValue(saved)).toBeInTheDocument()
+    expect(screen.queryByText(/Polar Sink was added/)).toBeNull()
+  })
+
   it('stages Polar Sink for the legacy Deep Desert backup allowlist without writing either file', async () => {
     const key = '/Script/DuneSandbox.BuildingSettings||m_BaseBackupToolMapRestriction'
     const oldValue = '((Name="HaggaBasin"), (Name="DeepDesert"), (Name="Editor_Default"), (Name="IGW_Test_Small"))'

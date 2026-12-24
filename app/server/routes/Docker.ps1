@@ -99,6 +99,7 @@ Register-DuneRoute -Method PUT -Path '/api/docker/maps' -Handler {
     try {
         if($body -isnot [hashtable]){throw 'Choose a map and setting.'}
         $request=switch([string]$body.setting){
+            'instances' {@{action='maps.instances';names=$body.names;deserts=$body.deserts;previous=$body.previous}}
             'mode' {@{action='maps.mode';map=$body.map;mode=$body.mode}}
             'memory' {@{action='maps.memory';map=$body.map;memoryGiB=$body.memoryGiB}}
             default {throw 'Choose map mode or memory.'}
@@ -153,8 +154,12 @@ Register-DuneRoute -Method GET -Path '/api/docker/memory-balancing' -Handler {
 Register-DuneRoute -Method PUT -Path '/api/docker/memory-balancing' -Handler {
     param($req,$res,$routeParams,$body)
     if($env:DST_HOSTING_BACKEND -ne 'docker'){Write-DuneError -Response $res -Status 404 -Message 'Docker hosting is not enabled.';return}
-    if($body -isnot [hashtable] -or $body.enabled -isnot [bool]){Write-DuneError -Response $res -Status 400 -Message 'Supply a JSON boolean for memory balancing.';return}
-    $reply=Invoke-DuneDockerManager -Request @{action='memory.policy.set';enabled=$body.enabled}
+    if($body -isnot [hashtable] -or $body.Count -ne 1){Write-DuneError -Response $res -Status 400 -Message 'Change one policy at a time.';return}
+    $request=@{action='memory.policy.set'}
+    if($body.enabled -is [bool]){$request.enabled=$body.enabled}
+    elseif($body.startup -is [string] -and $body.startup -cin @('parallel','cascading')){$request.startup=$body.startup}
+    else{Write-DuneError -Response $res -Status 400 -Message 'Supply a boolean for memory balancing or choose parallel or cascading startup.';return}
+    $reply=Invoke-DuneDockerManager -Request $request
     if(-not $reply.ok){Write-DuneError -Response $res -Status 409 -Message $reply.error;return}
     Write-DuneJson -Response $res -Body $reply.data
 }

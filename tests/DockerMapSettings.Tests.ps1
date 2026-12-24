@@ -31,6 +31,29 @@ Describe 'Per-map settings use the selected scope and established writers' {
             return @{ok=$true;data=@{raw=$script:raw;revision=$script:revision;overridden=$true;pendingRestart=$true;adapterReady=$true}}
         }
     }
+    It 'saves multiplayer cycle hours and respects explicit presets for the selected map' {
+        $previous = $env:DST_HOSTING_BACKEND
+        try {
+            $env:DST_HOSTING_BACKEND = 'docker'
+            $result = Save-DuneDockerMapSettings @{target='8';file='server';revision=$script:revision;updates=@{m_LandsraadCycleDurationInHoursDedicatedServer='72.5'};inherit=$false}
+            ($result.fields | Where-Object key -eq m_LandsraadCycleDurationInHoursDedicatedServer).value | Should -BeExactly '72.5'
+            $script:raw | Should -Not -Match 'SinglePlayer'
+            foreach ($preset in 'Easy','Medium','Hard','Custom') {
+                $result = Save-DuneDockerMapSettings @{target='8';file='server';revision=$script:revision;updates=@{DifficultyLevel=$preset};inherit=$false}
+                ($result.fields | Where-Object key -eq DifficultyLevel).value | Should -BeExactly $preset
+                ($result.fields | Where-Object key -eq CraftingCost).value | Should -BeExactly (@{Easy='0.2';Medium='0.5';Hard='0.8';Custom=''}[$preset])
+                $script:raw | Should -Match 'DifficultyLevel=Custom'
+                $script:raw | Should -Match 'FutureKey=42'
+                $script:raw | Should -Match 'm_LandsraadCycleDurationInHoursDedicatedServer=72.5'
+            }
+            $script:raw | Should -Match 'GatheringAmount=1.0'
+            $script:raw | Should -Not -Match 'DST-WorldRules|CraftingCost='
+            {Save-DuneDockerMapSettings @{target='8';file='server';revision=$script:revision;updates=@{DifficultyLevel='Other'};inherit=$false}} | Should -Throw '*preset*'
+            $writes = @($script:requests | Where-Object action -eq 'map-settings.write')
+            $writes.Count | Should -Be 5
+            @($writes | Where-Object target -ne '8').Count | Should -Be 0
+        } finally { $env:DST_HOSTING_BACKEND=$previous }
+    }
     It 'writes only the requested partition and preserves unknown values' {
         $result=Save-DuneDockerMapSettings @{target='8';file='server';revision=$script:revision;updates=@{GatheringAmount='2.5';PVPMode='NoPVP'};inherit=$false}
         $writes=@($script:requests|Where-Object action -eq 'map-settings.write')
@@ -88,5 +111,32 @@ InheritedLandclaimSegments=DeepDesert:6
         $settings["$section||m_MaxLandclaimSegmentsPerMap"] | Should -BeExactly '(((Name="PolarCap_1"), 9), ((Name="FutureMap"), 3), ((Name="HaggaBasin"), 24), ((Name="DeepDesert"), 24))'
         $settings["$section||m_MaxVerticalLandclaimSegments"] | Should -Be '2'
         $settings['DST.LandclaimSegments||InheritedLandclaimSegments'] | Should -Be 'HaggaBasin:24,DeepDesert:24'
+    }
+}
+Describe 'Docker world rules' {
+    It 'maps every stock threat control to SandwormSettings and preserves other values on a round trip' {
+        $fields = (Get-DuneGameConfigSchemaApi).fields | Where-Object { $_.key -match 'Threat(Unit|PerSec)$' }
+        $fields.Count | Should -Be 13
+        $section = '/Script/DuneSandbox.SandwormSettings'
+        $edits = foreach ($item in $fields) {
+            $item.section | Should -BeExactly $section
+            $item.file | Should -Be game
+            $item.clientApply | Should -BeTrue
+            @{section=$item.section; key=$item.key; value='0'; remove=$false}
+        }
+        $raw = ConvertTo-DuneIniManaged -Raw "[Other]`nUntouched=42`n" -Updates $edits
+        $parsed = Get-DuneIniEffective -Raw $raw
+        foreach ($item in $fields) { $parsed["$section||$($item.key)"] | Should -BeExactly '0' }
+        $parsed['Other||Untouched'] | Should -BeExactly '42'
+    }
+    It 'allows an explicit Docker global PvP mode while keeping unrelated rules' {
+        $before = $env:DST_HOSTING_BACKEND
+        try {
+            $env:DST_HOSTING_BACKEND='docker'
+            $raw="[/Script/DuneSandbox.UserServerCustomSettings]`nPVPMode=Limited`nbAllowSandworms=False`n"
+            $result=ConvertTo-DuneRetailServerSettingsUpdatedRaw -Raw $raw -Updates @{PVPMode='Full'}
+            $result | Should -Match 'PVPMode=Full'
+            $result | Should -Match 'bAllowSandworms=False'
+        } finally { $env:DST_HOSTING_BACKEND=$before }
     }
 }

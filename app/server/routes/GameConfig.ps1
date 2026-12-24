@@ -148,6 +148,12 @@ Register-DuneRoute -Method GET -Path '/api/gameconfig/time-of-day' -Handler {
         return
     }
     try {
+        if ($env:DST_HOSTING_BACKEND -eq 'docker' -and $req.QueryString['maps'] -eq '1') {
+            $reply = Invoke-DuneDockerManager -Request @{action='clocks.read'}
+            if (-not $reply.ok) { throw $reply.error }
+            Write-DuneJson -Response $res -Body $reply.data
+            return
+        }
         Write-DuneJson -Response $res -Body (Get-DuneTwilightLockConfig -Ip $ctx.ip)
     } catch {
         Write-DuneError -Response $res -Status 500 -Message "Time of Day load failed: $($_.Exception.Message)"
@@ -163,6 +169,12 @@ Register-DuneRoute -Method POST -Path '/api/gameconfig/time-of-day/stage' -Handl
     }
     if (-not (Test-DunePlayerGuard -Req $req -Res $res -Ip $ctx.ip)) { return }
     try {
+        if ($env:DST_HOSTING_BACKEND -eq 'docker' -and $null -ne $body.clocks) {
+            $reply = Invoke-DuneDockerManager -Request @{action='clocks.write';clocks=$body.clocks;revision=$body.revision}
+            if (-not $reply.ok) { throw $reply.error }
+            Write-DuneJson -Response $res -Body $reply.data
+            return
+        }
         Write-DuneJson -Response $res -Body (
             Invoke-DuneTwilightLockStage -Ip $ctx.ip -Candidate $body.candidate)
     } catch {

@@ -8,7 +8,7 @@ import { LiveMapPreviewDisclosure } from './LiveMapPreviewDisclosure'
 
 const Atlas = lazy(() => import('../WickMaps').then(module => ({ default: module.WickMaps })))
 const LiveState = lazy(() => import('./MapLiveState').then(module => ({ default: module.MapLiveState })))
-const Settings = lazy(() => import('../gameconfig/PerMapSettings').then(module => ({ default: module.PerMapSettings })))
+const Settings = lazy(() => import('../ServerSettings').then(module => ({ default: module.ServerSettings })))
 const Lifecycle = lazy(() => import('../MapSpinUp').then(module => ({ default: module.MapSpinUp })))
 
 type MapView = 'atlas' | 'live' | 'lifecycle' | 'settings'
@@ -41,7 +41,7 @@ export default function MapWorkspace() {
     ? [STATIC_TABS[0], LIVE_TAB, STATIC_TABS[1]]
     : STATIC_TABS
   const tabs: readonly WorkspaceTab[] = import.meta.env.VITE_DST_EDITION === 'docker'
-    ? [...mapTabs, { id: 'settings', label: 'Settings', to: '/map?view=settings', icon: 'Settings' }]
+    ? [...mapTabs, { id: 'settings', label: 'Settings', to: '/server-settings', icon: 'Settings' }]
     : mapTabs
 
   if (requestedView === 'live' && !capabilityResponseReceived && loading) {

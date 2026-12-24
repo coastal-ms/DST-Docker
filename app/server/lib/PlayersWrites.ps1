@@ -1605,6 +1605,11 @@ function Invoke-DunePlayerApplyProgressionPreset {
     foreach ($p in $cat) { if ($p.id -eq $PresetId) { $preset = $p; break } }
     if (-not $preset) { return @{ ok = $false; error = "unknown preset_id '$PresetId'." } }
 
+    if ($PresetId -eq 'blood_and_ice_complete' -and $env:DST_HOSTING_BACKEND -eq 'docker') {
+        if ($IncludeContracts) { return @{ok=$false;error='Faction contracts require a faction journey preset.'} }
+        return Invoke-DuneDockerPlayerContracts -Ip $Ip -AccountId $AccountId -ContractIds $preset.contracts -PreserveFactionStanding -BloodAndIce
+    }
+
     $faction = switch ($PresetId) {
         'faction_atreides_complete' { 'Atre' }
         'faction_harkonnen_complete' { 'Hark' }

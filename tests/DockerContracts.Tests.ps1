@@ -87,3 +87,28 @@ Describe 'Native contract atomic write' {
         $result.error|Should -Match 'fixture rollback'
     }
 }
+
+Describe 'Docker Blood and Ice story completion' {
+    It 'keeps the journey, opening contract and final tags in one offline transaction' {
+        $oldBackend=$env:DST_HOSTING_BACKEND
+        try {
+            $env:DST_HOSTING_BACKEND='docker'
+            Mock Invoke-DuneSqlQuery { @{ok=$true} }
+            $result=Invoke-DunePlayerApplyProgressionPreset -Ip fixture -AccountId 42 -PresetId blood_and_ice_complete
+            $result.ok | Should -BeTrue -Because $result.error
+            $result.total | Should -Be 2
+            $result.recipes | Should -Be 4
+            Should -Invoke Invoke-DuneSqlQuery -Times 1 -Exactly -ParameterFilter {
+                $Bulk -and !$ReadOnly -and $Sql.Contains("starts_with(story_node_id,'DA_SQ_WaterWars.')") -and
+                $Sql.Contains("online_status IS DISTINCT FROM 'Offline'") -and $Sql.Contains('DELETE FROM dune.items') -and
+                $Sql.Contains('FROM dune.building_progression WHERE character_id=selected.id FOR UPDATE') -and
+                $Sql.Contains('UPDATE dune.building_progression SET learned_building_sets=learned') -and
+                $Sql.Contains('INSERT INTO dune.building_progression') -and
+                $Sql.Contains('array_position(learned,patent) IS NULL') -and
+                $Sql.Contains('new_buildable_pieces IS NOT DISTINCT FROM pieces') -and
+                $Sql.Contains('BLD_WaterTower_Patent') -and $Sql.Contains('BLD_IsotopeGenerator_Patent') -and
+                $Sql.Contains('BLD_IceRefinery_Patent') -and $Sql.Contains('BLD_PolarFabricator_Patent')
+            }
+        } finally { $env:DST_HOSTING_BACKEND=$oldBackend }
+    }
+}

@@ -25,6 +25,15 @@ Describe 'Native memory mode request validation' {
         Should -Invoke Invoke-DuneDockerManager -Times 1 -ParameterFilter {$Request.action -eq 'memory.policy.set' -and $Request.enabled -eq $false}
         Should -Invoke Write-DuneJson -Times 1 -ParameterFilter {$Body.enabled -eq $false}
     }
+    It 'saves startup without changing memory balancing' {
+        & $script:routes['PUT /api/docker/memory-balancing'].handler $null $null @{} @{startup='parallel'}
+        Should -Invoke Invoke-DuneDockerManager -Times 1 -ParameterFilter {$Request.startup -eq 'parallel' -and !$Request.ContainsKey('enabled')}
+    }
+    It 'rejects an unsupported startup mode' {
+        & $script:routes['PUT /api/docker/memory-balancing'].handler $null $null @{} @{startup='auto'}
+        Should -Invoke Write-DuneError -Times 1 -ParameterFilter {$Status -eq 400}
+        Should -Invoke Invoke-DuneDockerManager -Times 0
+    }
     It 'rejects a string boolean before touching the manager' {
         & $script:routes['PUT /api/docker/memory-balancing'].handler $null $null @{} @{enabled='false'}
         Should -Invoke Write-DuneError -Times 1 -ParameterFilter {$Status -eq 400}

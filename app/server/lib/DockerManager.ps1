@@ -237,10 +237,14 @@ function Get-DuneDockerStatus {
         $partition=[int]$service.component.Substring(5)
         $definition=@($metadata.plan.games | Where-Object { $_.partition -eq $partition }) | Select-Object -First 1
         $phase=Get-DuneDockerGamePhase -Service $service -Operation $metadata.operation
-        $ready=if($service.ContainsKey('gameReady')){if($service.gameReady){'True'}else{'False'}}else{'Unknown'}
+        $ready=if($phase -eq 'Unloading'){'False'}elseif($service.ContainsKey('gameReady')){if($service.gameReady){'True'}else{'False'}}else{'Unknown'}
         $age=if($service.startedAt){Format-DuneKubeAge -Start ([DateTimeOffset]::FromUnixTimeSeconds([long]$service.startedAt).UtcDateTime)}else{''}
         $players=if($service.state -ne 'running'){'0'}elseif($playerCounts.ContainsKey($partition)){[string]$playerCounts[$partition]}elseif($service.ContainsKey('players') -and [int]$service.players -gt 0){[string]$service.players}else{'Unknown'}
-        @{map=[string]$definition.map;phase=$phase;ready=$ready;players=$players;age=$age;desiredState=$service.desiredState}
+        $display=[string]$definition.sietchName
+        if($definition.map -eq 'DeepDesert_1' -and @($metadata.plan.games | Where-Object map -eq 'DeepDesert_1').Count -gt 1){
+            $display="Deep Desert · Partition $partition"
+        }
+        @{map=[string]$definition.map;sietchName=$display;phase=$phase;ready=$ready;players=$players;age=$age;desiredState=$service.desiredState}
     })
     $coreRunning=@($metadata.services | Where-Object { $_.component -notmatch '^game-[0-9]+$' -and $_.state-ne'running' }).Count-eq 0 -and @($metadata.services).Count-gt 0
     $queuesHealthy=@($metadata.connectionServices | Where-Object { $_.health-ne'healthy' }).Count-eq 0 -and @($metadata.connectionServices).Count-eq 2
@@ -250,7 +254,11 @@ function Get-DuneDockerStatus {
     $allReady=$connected -and $coreRunning -and $queuesHealthy -and $databaseReady -and $expectedGames.Count-gt 0 -and @($expectedGames | Where-Object { $_.ready-ne'True' }).Count-eq 0
     $activeServices=@($metadata.services | Where-Object {$_.state -in @('running','restarting')}).Count -gt 0
     $starting=$metadata.operation.phase -eq 'running' -and $metadata.operation.action -in @('services.start','services.restart')
-    $state=if(-not $connected){'unknown'}elseif($metadata.operation.phase-eq'running'-and $metadata.operation.action-eq'services.stop'){'stopping'}elseif($allReady){'running'}elseif($starting){'starting'}elseif($metadata.desiredState-eq'stopped'){if($activeServices){'stopping'}else{'stopped'}}elseif($coreRunning){'starting'}else{'unknown'}
+    # Restart remains one operation while the manager switches its desired state
+    # from stopped to running. Old heartbeats cannot establish readiness here.
+    $stopping=$metadata.operation.phase -eq 'running' -and ($metadata.operation.action -eq 'services.stop' -or
+        ($metadata.operation.action -eq 'services.restart' -and $metadata.desiredState -eq 'stopped'))
+    $state=if(-not $connected){'unknown'}elseif($stopping){'stopping'}elseif($allReady){'running'}elseif($starting){'starting'}elseif($metadata.desiredState-eq'stopped'){if($activeServices){'stopping'}else{'stopped'}}elseif($coreRunning){'starting'}else{'unknown'}
     if($state -in @('stopping','stopped')){
         foreach($game in $games){$game.phase=if($state -eq 'stopping'){'Stopping'}else{'Stopped'};$game.ready='False'}
     }

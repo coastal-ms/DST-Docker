@@ -5,6 +5,7 @@ from pathlib import Path
 import secrets
 import socketserver
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import uuid
 import base64
@@ -17,7 +18,7 @@ import struct
 from datetime import datetime
 from core_services import director_login_files, service_specs, game_spec
 from engine import Engine, EngineError
-from world_template import installed_template, read_template, validate_profile, fresh_partition_sql
+from world_template import HAGGA, DESERT, instance_layout, installed_template, read_template, validate_profile, fresh_partition_sql
 from game_plan import plan_world, public_plan
 from connection_services import ensure_tls, queue_spec
 from rmq_commands import publish as publish_commands, publish_courier
@@ -887,6 +888,87 @@ def prepare_director_login(state,engine):
     engine.upload_component_files(director,state['id'],'director',director_login_files(secret))
 
 
+def configure_instances(state, engine, request):
+    if (state.get('desiredState') != 'stopped' or not state.get('services')
+            or state.get('generationChange') or state.get('pendingAddressChange')):
+        raise ValueError('Stop the battlegroup and finish maintenance before changing instances.')
+    for component, entry in state['services'].items():
+        if (entry.get('phase') != 'prepared' or
+                engine.assert_owned(entry['id'], state['id'], component)['State']['Status'] not in ('created','exited')):
+            raise ValueError('Wait for every map and the Director to stop.')
+    previous = state['worldPlan']
+    games = [g for g in previous['games'] if g['map'] in (HAGGA, DESERT)]
+    if request.get('previous') != [[g['partition'], g.get('sietchName','')] for g in games]:
+        raise ValueError('Map instances changed. Refresh and review the names again.')
+    layout = instance_layout(previous, request.get('names'), request.get('deserts'))
+    template = installed_template(read_template(), {**state, 'mapInstances': layout})
+    if template['sha256'] != previous['templateSha256'] or not state.get('partitionPlan',{}).get('rows'):
+        raise ValueError('Finish the installed world update before adding instances.')
+    plan = plan_world(state['id'],state['profile'],template,assets_state(),state['database'],
+                      state.get('mapMemoryOverrides'),state.get('memorySwap'))
+    identities = {(g['map'],g['partition']) for g in plan['games']}
+    if any((g['map'],g['partition']) not in identities for g in previous['games']):
+        raise ValueError('Existing map assignments changed. The current layout was preserved.')
+    added_dd = len(layout[DESERT]) > sum(g['map']==DESERT for g in games)
+    targets = dict(state.get('mapTargets',{}))
+    pins = dict(state.get('manualPins',{}))
+    modes = dict(state.get('mapModes',{}))
+    if added_dd:
+        modes[DESERT] = 'always-on'
+    for partition in layout[HAGGA] + (layout[DESERT] if added_dd else []):
+        targets[f'game-{partition}'] = 'running'
+        pins[f'game-{partition}'] = True
+    state.update(mapInstances=layout, worldPlan=plan, mapTargets=targets, manualPins=pins, mapModes=modes,
+                 partitionPlan={'sha256':template['sha256'],'rows':template['partitions']})
+    state['scaleRevision'] = state.get('scaleRevision',0) + 1
+    save(state)
+    return {'saved':True}
+
+
+def prepare_instance_services(state, engine):
+    plan = state['worldPlan']
+    needed = startup_map_limits(state, plan)
+    for game in plan['games']:
+        partition = game['partition']
+        component = f'game-{partition}'
+        if game['map'] not in (HAGGA, DESERT) or partition not in needed or component in state['services']:
+            continue
+        prepare_game_partition(state, engine, partition)
+
+
+def prepare_game_partition(state, engine, partition):
+    plan = state['worldPlan']
+    component = f'game-{partition}'
+    credentials = read_credentials(state)
+    bridge = engine.request('GET','/networks/'+plan['network'])['IPAM']['Config'][0]['Gateway']
+    spec = regis_compatibility.apply_image_policy(state, partition, game_spec(plan,partition,credentials,bridge,{}))
+    files = spec.pop('files')
+    entry = {'phase':'creating','createdAt':time.time()}
+    state['services'][component] = entry
+    save(state)
+    identifier = engine.create_component(state['id'],component,plan['images']['game']['image'],plan['network'],**spec)
+    entry.update(id=identifier,phase='configuring')
+    save(state)
+    engine.upload_component_files(identifier,state['id'],component,files)
+    entry['phase']='prepared'
+    save(state)
+    return entry
+
+
+def apply_sietch_name(state, engine, partition):
+    layout = state.get('mapInstances')
+    if not layout or partition not in layout[HAGGA]:
+        return
+    component = f'game-{partition}'
+    entry = state['services'][component]
+    if engine.assert_owned(entry['id'],state['id'],component)['State']['Status'] not in ('created','exited'):
+        return
+    name = layout['names'][layout[HAGGA].index(partition)]
+    engine.upload_component_files(entry['id'],state['id'],component,{
+        'dst-game.sh':{'data':Path('/opt/dst-manager/native-game.sh').read_bytes(),'mode':0o555},
+        'dst-sietch':{'data':name.encode(),'mode':0o444}})
+
+
 def startup_map_limits(state, plan):
     limits = {}
     for row in plan['maps']:
@@ -981,6 +1063,13 @@ def repair_startup_partitions(state, engine):
         engine.exec_internal(database,state['id'],'postgres',command+[world_update.partition_upgrade_sql(rows)])
 
 
+def memory_policy(state):
+    # Preserve the previous startup behavior until either preference is saved.
+    default = 'cascading' if state.get('memoryBalancingEnabled', False) else 'parallel'
+    return {'enabled': state.get('memoryBalancingEnabled', True),
+            'startup': state.get('mapStartup', default)}
+
+
 def start_services(state,engine,publish_gateway=True,*,staged=False):
     if state.get('pendingSwapChange'):raise ValueError('Retry or restore the pending Memory Swap change before starting maps.')
     regis_compatibility.assert_prepared_images(state,engine)
@@ -994,11 +1083,13 @@ def start_services(state,engine,publish_gateway=True,*,staged=False):
     if state.get('pendingAddressChange'):raise ValueError('Finish the network configuration update before starting the world.')
     if not state.get('services') or any(entry['phase']!='prepared' for entry in state['services'].values()):
         raise ValueError('Prepare all game services before starting the world.')
+    if state.get('mapInstances'):
+        prepare_instance_services(state, engine)
     limits = startup_map_limits(state, state['worldPlan'])
     selected = {partition for partition in limits if f'game-{partition}' in state['services']}
     stopped = {partition for partition in selected
                if engine.assert_owned(state['services'][f'game-{partition}']['id'],state['id'],f'game-{partition}')['State']['Status'] != 'running'}
-    cascade = not staged and state.get('memoryBalancingEnabled', False) and len(stopped) > 1
+    cascade = not staged and memory_policy(state)['startup'] == 'cascading' and len(stopped) > 1
     staged = staged or cascade
     if not staged:
         resource_policy.admit(state, engine, selected)
@@ -1059,6 +1150,7 @@ def start_services(state,engine,publish_gateway=True,*,staged=False):
         if state.get('mapCpuOverrides'):
             game=next(row for row in state['worldPlan']['games'] if row['partition']==partition)
             engine.set_component_cpu(state['services'][component]['id'],state['id'],component,state.get('mapCpuOverrides',{}).get(game['map']))
+        apply_sietch_name(state, engine, partition)
         engine.lifecycle(state['services'][component]['id'],state['id'],'start')
         if staged:
             wait_for_maintenance_map(state, engine, partition)
@@ -1251,15 +1343,8 @@ def control_map(state,engine,partition,running,force=False,automatic=False):
         resource_policy.admit(state,engine,[partition])
         require_map_start_capacity(state, budget)
         if not entry:
-            template=read_template();credentials=read_credentials(state)
-            bridge=engine.request('GET','/networks/'+plan['network'])['IPAM']['Config'][0]['Gateway']
-            defaults={name:(Path('/assets/server/scripts/setup/config')/name).read_text() for name in ['UserEngine.ini','UserGame.ini','UserServerCustomSettings.ini']}
-            spec=regis_compatibility.apply_image_policy(state,partition,game_spec(plan,partition,credentials,bridge,defaults));files=spec.pop('files')
-            entry={'phase':'creating','createdAt':time.time()};state['services'][component]=entry;save(state)
-            identifier=engine.create_component(state['id'],component,plan['images']['game']['image'],plan['network'],**spec)
-            entry.update(id=identifier,phase='configuring');save(state)
-            engine.upload_component_files(identifier,state['id'],component,files)
-            entry['phase']='prepared';save(state)
+            entry = prepare_game_partition(state, engine, partition)
+        apply_sietch_name(state, engine, partition)
         if state.get('mapCpuOverrides'):
             engine.set_component_cpu(entry['id'],state['id'],component,state.get('mapCpuOverrides',{}).get(game['map']))
         engine.lifecycle(entry['id'],state['id'],'start')
@@ -1736,10 +1821,19 @@ def run_map_mode_scheduler():
 
 def stop_services(state,engine):
     state['desiredState']='stopped';save(state)
-    for observer in state.get('mapObservers',{}).values():engine.lifecycle(observer['id'],state['id'],'stop')
     services=state.get('services',{})
-    order=[name for name in services if name.startswith('game-')]+['gateway','director','text-router']
-    for component in order:
+    # Every map gets its own graceful shutdown window. Keep the dependencies
+    # alive until every stop has returned, including when a peer fails.
+    observers = [entry['id'] for entry in state.get('mapObservers', {}).values()]
+    games = [entry['id'] for name, entry in services.items() if name.startswith('game-') and entry.get('id')]
+    for targets in (observers, games):
+        if not targets:
+            continue
+        with ThreadPoolExecutor(max_workers=len(targets), thread_name_prefix='dst-stop') as pool:
+            pending = [pool.submit(engine.lifecycle, identifier, state['id'], 'stop') for identifier in targets]
+            for result in pending:
+                result.result()
+    for component in ['gateway','director','text-router']:
         if services.get(component,{}).get('id'):
             engine.lifecycle(services[component]['id'],state['id'],'stop')
     for component,entry in state.get('connections',{}).items():
@@ -2083,7 +2177,7 @@ def dispatch(request, engine=None, *, resume_running_only=False):
                 raise OperationBusyError('Wait for backups to finish before updating DST Docker.')
             state['portalUpdate'] = request['id']; save(state)
             return {'reserved': True}
-        settings_read = action in {'settings.read','settings.defaults','map-settings.read','settings.backups.list','settings.backups.inspect','settings.backups.read'}
+        settings_read = action in {'clocks.read','settings.read','settings.defaults','map-settings.read','settings.backups.list','settings.backups.inspect','settings.backups.read'}
         # Saved files can be read during maintenance through an existing helper.
         # An ordinary idle read may still start or update the helper on demand.
         settings_available_only = bool(settings_read and (
@@ -2124,7 +2218,7 @@ def dispatch(request, engine=None, *, resume_running_only=False):
         if action=='backups.schedule.get':return backup_schedule.snapshot(state,time.time(),bool(BACKUP_WORKER and BACKUP_WORKER.is_alive()))
         if action=='backups.history':return backup_schedule.history(state,request.get('recent',10))
         if action=='backups.jobs':return {'jobs':[{**row,'protected':row['id'] in protected_backup_jobs(state)} for row in engine.backup_jobs(state['id'])]}
-        if action=='memory.policy':return {'enabled':state.get('memoryBalancingEnabled',True)}
+        if action=='memory.policy':return memory_policy(state)
         if action=='resources.get':return resource_policy.snapshot(state,engine)
         if action=='maps.management':return {'metadata':public_state(state,engine),'resources':resource_policy.snapshot(state,engine),
             'modes':{row['map']:map_modes.mode_for(state,row) for row in state.get('worldPlan',{}).get('maps',[])},'modeError':state.get('mapModeError'),
@@ -2177,18 +2271,36 @@ def dispatch(request, engine=None, *, resume_running_only=False):
             return director_web.endpoint(state,engine)
         if action=='resources.set':return set_resources(state,engine,request)
         if action=='memory.policy.set':
-            if type(request.get('enabled')) is not bool:raise ValueError('Supply a JSON boolean for memory balancing.')
-            if not request['enabled']:
-                source=read_template()['world']['spec']['utilities']['director']['spec']['configFiles']['files']['director.ini']
-                state['classicAutomaticMaps']=classic_automatic_maps(source)
-            state['memoryBalancingEnabled']=request['enabled'];save(state)
-            return {'enabled':state['memoryBalancingEnabled']}
+            policy = memory_policy(state)
+            if 'startup' in request:
+                if 'enabled' in request or request['startup'] not in ('parallel', 'cascading'):
+                    raise ValueError('Choose Parallel or Cascading startup separately.')
+                policy['startup'] = request['startup']
+            else:
+                if type(request.get('enabled')) is not bool:
+                    raise ValueError('Supply a JSON boolean for memory balancing.')
+                if not request['enabled']:
+                    source=read_template()['world']['spec']['utilities']['director']['spec']['configFiles']['files']['director.ini']
+                    state['classicAutomaticMaps']=classic_automatic_maps(source)
+                state['memoryBalancingEnabled'] = request['enabled']
+            state['mapStartup'] = policy['startup']
+            save(state)
+            return memory_policy(state)
+        if action=='maps.instances':return configure_instances(state,engine,request)
         if action=='maps.memory':return set_map_memory(state,engine,request.get('map'),request.get('memoryGiB'))
         if action=='scale.patch':return request_scale(state,engine,request.get('name'),request.get('patch'))
         if action=='maps.mode':return set_map_mode(state,engine,request.get('map'),request.get('mode'))
         if action=='maps.party-sharing':return set_party_sharing(state,engine,request.get('map'),request.get('shared'))
         if action in {'chat.queue.declare','chat.queue.delete','chat.queue.drain'}:
             return chat_queue(state,engine,action.rsplit('.',1)[1],request.get('maximum',25))
+        if action in {'clocks.read', 'clocks.write'}:
+            import map_clocks
+            current = read_settings(state, engine, 'game', allow_prepare=not settings_available_only)
+            if action == 'clocks.write':
+                raw = map_clocks.edit(current['raw'], request)
+                current = settings_request(state, engine, {'action':'write', 'file':'game', 'raw':raw,
+                    'expectedExists':current['fileExists'], 'revision':current['revision']})
+            return map_clocks.describe(state, engine, current['raw'])
         if action=='settings.read':return read_settings(state,engine,request.get('file'),allow_prepare=not settings_available_only)
         if action in {'map-settings.read','map-settings.write'}:
             target=request.get('target')

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { api } from '../src/api/client'
-import { DockerMapManagement } from '../src/pages/docker/DockerMapManagement'
+import { DockerMapManagement, MapInstances } from '../src/pages/docker/DockerMapManagement'
 
 vi.mock('../src/api/client', () => ({ api: vi.fn(), withOnlinePlayerGuard: (fn: (force: boolean) => unknown) => fn(false) }))
 vi.mock('../src/components/MemoryBalancingControl', () => ({ MemoryBalancingControl: () => <p>Memory controls</p> }))
@@ -13,6 +13,21 @@ const snapshot = () => ({
 })
 afterEach(() => { cleanup(); sessionStorage.clear(); vi.clearAllMocks() })
 describe('Map management', () => {
+  it('saves two named Hagga Sietches and two deserts while stopped', () => {
+    const save = vi.fn()
+    const games = [{partition:1,map:'Survival_1'},{partition:8,map:'DeepDesert_1'}]
+    render(<MapInstances games={games} maps={snapshot().metadata.plan.maps} save={save} running={false} locked={false}/>)
+    const set = (name:string,value:string) => fireEvent.change(screen.getByLabelText(name),{target:{value}})
+    set('Hagga Basin Sietches','2')
+    set('Deep Desert instances','2')
+    set('Sietch 1 name','North')
+    set('Sietch 2 name','north')
+    const button = screen.getByRole('button',{name:'Save instances'})
+    expect(button).toBeDisabled()
+    set('Sietch 2 name','South')
+    fireEvent.click(button)
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({names:['North','South'],deserts:2,previous:[[1,''],[8,'']]}),expect.any(String))
+  })
   it('shares the saved mode with detailed tools and refreshes after their manual Warm change', async () => {
     let mode = 'overmap-active'
     vi.mocked(api).mockImplementation(async () => ({ ...snapshot(), modes: { Survival_1: 'core', DeepDesert_1: mode } }))

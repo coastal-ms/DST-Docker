@@ -247,17 +247,17 @@ export function Sidebar({ collapsed, onExpand }: Props) {
                   ? 'bg-accent/15 text-accent-bright border-accent/30 shadow-inner'
                   : 'text-text-muted hover:text-text hover:bg-surface-2/60 border-transparent'
               }`
-            : `flex min-h-9 items-center gap-2.5 px-3 py-1.5 rounded-lg text-sm transition-all border ${
+            : `flex min-h-9 items-center gap-2.5 px-3 py-1.5 rounded-lg text-base leading-snug transition-all border ${
                 isActive
                   ? 'bg-accent/15 text-accent-bright border-accent/30 shadow-inner'
                   : 'text-text-muted hover:text-text hover:bg-surface-2/60 border-transparent'
               }`
         }
       >
-        <Icon name={item.icon} size={collapsed ? 18 : 16} />
+        <Icon name={item.icon} className="shrink-0" size={collapsed ? 18 : 16} />
         {!collapsed && (
           <span className="min-w-0 flex flex-col items-start">
-            <span className="whitespace-nowrap">{item.label}</span>
+            <span className="[overflow-wrap:anywhere]">{item.label}</span>
             {item.badge && (
               <span className="mt-0.5 text-[9px] leading-none font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-sky-400/15 text-sky-400 border border-sky-400/40">
                 {item.badge}
@@ -382,7 +382,7 @@ export function Sidebar({ collapsed, onExpand }: Props) {
                       key={entry.id}
                       className={collapsed
                         ? `${index === 0 ? 'hidden' : 'my-2'} border-t border-accent/55`
-                        : 'mb-1 mt-2 flex items-center gap-2 px-3 text-[10px] font-semibold uppercase tracking-widest text-accent-bright before:h-px before:flex-1 before:bg-accent/55 after:h-px after:flex-1 after:bg-accent/55'}
+                        : 'mb-1 mt-2 flex items-center gap-2 px-2 text-xs leading-snug [overflow-wrap:anywhere] font-semibold uppercase tracking-wide text-accent-bright before:h-px before:flex-1 before:bg-accent/55 after:h-px after:flex-1 after:bg-accent/55'}
                     >
                       {!collapsed && entry.label}
                     </li>
@@ -394,45 +394,47 @@ export function Sidebar({ collapsed, onExpand }: Props) {
 
       <div
         className={`${
-          collapsed ? 'px-1.5 py-2' : 'px-4 py-3'
-        } border-t border-border text-[10px] text-text-dim space-y-2`}
+          collapsed ? 'px-1.5 py-2' : 'px-2 py-1.5 leading-tight'
+        } border-t border-border text-[10px] text-text-dim space-y-1`}
       >
-        <a
-          href="https://buymeacoffee.com/coastal_dst"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="Buy Me a Coffee"
-          aria-label="Buy Me a Coffee"
-          className={
-            `${collapsed
-              ? 'w-full flex items-center justify-center h-8 rounded-md border border-border text-text-dim hover:text-text hover:bg-surface-2/60 transition-colors'
-              : 'w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md border border-border text-text-muted hover:text-text hover:bg-surface-2/60 transition-colors uppercase tracking-widest'
-            } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent`
-          }
-        >
-          <Icon name="Coffee" size={collapsed ? 14 : 11} />
-          {!collapsed && <span>Buy Me a Coffee</span>}
-        </a>
-        {!customizing && (
-          <button
-            type="button"
-            onClick={() => {
-              if (collapsed) onExpand?.()
-              setCustomizing(true)
-            }}
-            aria-label="Customize navigation"
-            title={collapsed ? 'Expand and customize navigation' : 'Customize pages and section labels'}
-            disabled={collapsed && !onExpand}
+        <div className={collapsed ? 'space-y-1' : 'flex gap-1.5'}>
+          <a
+            href="https://buymeacoffee.com/coastal_dst"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Buy Me a Coffee"
+            aria-label="Buy Me a Coffee"
             className={
-              collapsed
-                ? 'w-full flex items-center justify-center h-8 rounded-md border border-border text-text-dim hover:text-text hover:bg-surface-2/60 transition-colors disabled:opacity-50'
-                : 'w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md border border-border text-text-muted hover:text-text hover:bg-surface-2/60 transition-colors uppercase tracking-widest'
+              `${collapsed
+                ? 'w-full flex items-center justify-center h-8 rounded-md border border-border text-text-dim hover:text-text hover:bg-surface-2/60 transition-colors'
+                : 'flex flex-auto items-center justify-center gap-1 min-h-7 px-1 py-1 rounded-md border border-border text-text-muted hover:text-text hover:bg-surface-2/60 transition-colors'
+              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent`
             }
           >
-            <Icon name="ListRestart" size={collapsed ? 14 : 11} />
-            {!collapsed && <span>Customize navigation</span>}
-          </button>
-        )}
+            <Icon name="Coffee" size={collapsed ? 14 : 12} className="shrink-0" />
+            {!collapsed && <span>Buy Me a Coffee</span>}
+          </a>
+          {!customizing && (
+            <button
+              type="button"
+              onClick={() => {
+                if (collapsed) onExpand?.()
+                setCustomizing(true)
+              }}
+              aria-label="Customize navigation"
+              title={collapsed ? 'Expand and customize navigation' : 'Customize navigation'}
+              disabled={collapsed && !onExpand}
+              className={
+                collapsed
+                  ? 'w-full flex items-center justify-center h-8 rounded-md border border-border text-text-dim hover:text-text hover:bg-surface-2/60 transition-colors disabled:opacity-50'
+                  : 'flex flex-auto items-center justify-center gap-1 min-h-7 px-1 py-1 rounded-md border border-border text-text-muted hover:text-text hover:bg-surface-2/60 transition-colors'
+              }
+            >
+              <Icon name="ListRestart" size={collapsed ? 14 : 12} className="shrink-0" />
+              {!collapsed && <span>Customize</span>}
+            </button>
+          )}
+        </div>
         {collapsed && testBuild && (
           <NavLink
             to="/settings"
@@ -595,7 +597,7 @@ function SortableSidebarPage({
         transition,
         opacity: isDragging ? 0.45 : undefined,
       }}
-      className={`flex min-h-11 items-center gap-1 rounded-lg border px-1.5 py-1 text-sm ${
+      className={`flex min-h-11 items-center gap-1 rounded-lg border px-1.5 py-1 text-base leading-snug ${
         hidden
           ? 'border-dashed border-border/80 bg-surface/35 text-text-dim'
           : active
@@ -614,7 +616,7 @@ function SortableSidebarPage({
         <Icon name="GripVertical" size={14} />
       </button>
       <Icon name={item.icon} size={15} />
-      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.label}</span>
       {hidden && (
         <span className="shrink-0 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wider text-text-dim">
           Hidden

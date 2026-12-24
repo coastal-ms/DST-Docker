@@ -428,6 +428,13 @@ def deploy_before_start(state, engine):
     updated = overlay(apply_yaml_values(source, state, defaults), saved)
     if has_hagga:
         updated = hagga_transfer_instancing(updated)
+    if state.get('mapInstances'):
+        from scale_protocol import native_director_ini
+        from world_template import merge_instancing_modes, HAGGA, DESERT
+        rows = [r for r in state['worldPlan']['maps'] if r['map'] in (HAGGA, DESERT)]
+        if len(state['mapInstances'][DESERT]) > 1:
+            updated = merge_instancing_modes(updated, {DESERT:'ClassicalInstancing'})
+        updated = native_director_ini(updated, {'maps':rows}, state.get('manualPins'), state.get('mapModes'))
     if updated != source:
         engine.upload_component_files(entry['id'], state['id'], 'director', {CONFIG_PATH: {'data': updated}})
         if read_config(state, engine) != updated:

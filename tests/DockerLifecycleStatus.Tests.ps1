@@ -30,6 +30,24 @@ Describe 'Docker database lifecycle presentation' {
         $status.bg.gameServers[0].phase|Should -Be 'Stopping'
         $status.bg.gameServers[0].ready|Should -Be 'False'
     }
+    It 'reports all maps unavailable during the shutdown half of a restart, then switches to starting' {
+        $script:metadata.operation=@{phase='running';action='services.restart'}
+        $script:metadata.services=@(foreach($id in 1,2,38){
+            @{component="game-$id";state='running';gameReady=($id -ne 1);desiredState='stopped'}
+        })
+        $status=Get-DuneDockerStatus -SnapshotPath $script:snapshot -LifecycleOnly
+        $status.bg.state|Should -Be 'stopping'
+        $status.bg.gameServers.Count|Should -Be 3
+        foreach($game in $status.bg.gameServers){
+            $game.phase|Should -Be 'Stopping'
+            $game.ready|Should -Be 'False'
+        }
+        $script:metadata.desiredState='running'
+        foreach($service in $script:metadata.services){
+            $service.desiredState='running';$service.state='exited';$service.gameReady=$false
+        }
+        (Get-DuneDockerStatus -SnapshotPath $script:snapshot -LifecycleOnly).bg.state|Should -Be 'starting'
+    }
     It 'retains a real health failure while the database is running' {
         $script:metadata.database.state='running'
         (Get-DuneDockerStatus -SnapshotPath $script:snapshot -LifecycleOnly).bg.info.database|Should -Be 'unhealthy'

@@ -829,6 +829,18 @@ class Engine:
         if action not in {'start', 'stop', 'restart'}: raise ValueError('Unsupported lifecycle action.')
         observed=self.assert_owned(identifier, project)
         component=(observed.get('Config',{}).get('Labels') or {}).get('io.dst.component','')
+        # Installed worlds reuse existing containers. Update the startup projection
+        # only while their managed launcher is stopped, without rebuilding storage.
+        config = observed.get('Config', {})
+        if (action == 'start' and re.fullmatch(r'game-[1-9][0-9]*', component)
+                and observed['State']['Status'] in ('created', 'exited')
+                and config.get('Entrypoint') == ['/dst-game.sh']
+                and 'DST_MAP_SETTINGS_VERSION=1' in (config.get('Env') or [])
+                and ('DST_CLOCK_VERSION=1' not in (config.get('Env') or [])
+                     or config['Labels'].get('io.dst.map', '').startswith('PolarCap_'))):
+            root = Path('/opt/dst-manager')
+            files = {'dst-game.sh': {'data': (root / 'native-game.sh').read_bytes(), 'mode': 0o555}}
+            self.upload_component_files(identifier, project, component, files)
         if action=='stop' and re.fullmatch(r'game-[1-9][0-9]*',component) and observed['State']['Status']=='running':
             return self.graceful_game_stop(identifier,project,component)
         # Preserve Funcom's 120-second shutdown grace. The manager journals

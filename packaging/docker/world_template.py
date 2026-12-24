@@ -75,7 +75,64 @@ def installed_template(template, state):
     plan = state.get('partitionPlan', {})
     if plan.get('sha256') != template.get('sha256') or not plan.get('rows'):
         return template
-    return preserve_retail_partition_ids(template, plan['rows'])
+    return with_instances(preserve_retail_partition_ids(template, plan['rows']), state.get('mapInstances'))
+
+
+HAGGA = 'Survival_1'
+DESERT = 'DeepDesert_1'
+
+
+def instance_layout(plan, names, deserts):
+    if (not isinstance(names, list) or not 1 <= len(names) <= 6 or
+            type(deserts) is not int or not 1 <= deserts <= 6):
+        raise ValueError('Choose one to six Hagga Basin and Deep Desert instances.')
+    if any(not isinstance(n, str) or not re.fullmatch(r'[\w][\w .-]{0,39}', n)
+           or n != n.strip() for n in names):
+        raise ValueError('Use 1–40 letters, numbers, spaces, dots, underscores or hyphens per Sietch.')
+    if len({n.casefold() for n in names}) != len(names):
+        raise ValueError('Give each Sietch a different name.')
+    # Reserve space for future stock maps. Never renumber or delete a saved partition.
+    next_id = max(99, max(g['partition'] for g in plan['games'])) + 1
+    layout = {}
+    for name, count in ((HAGGA, len(names)), (DESERT, deserts)):
+        ids = list(next(r['partitions'] for r in plan['maps'] if r['map'] == name))
+        if count < len(ids):
+            raise ValueError('Existing partitions must be kept. Stop unused maps separately.')
+        while len(ids) < count:
+            ids.append(next_id)
+            next_id += 1
+        layout[name] = ids
+    layout['names'] = names
+    return layout
+
+
+def with_instances(template, layout):
+    if not layout:
+        return template
+    result = copy.deepcopy(template)
+    spec = result['world']['spec']
+    groups = spec['database']['template']['spec']['deployment']['spec']['worldPartitions']
+    sets = spec['serverGroup']['template']['spec']['sets']
+    for name in (HAGGA, DESERT):
+        ids = layout[name]
+        base = [r for r in result['partitions'] if r['map'] == name]
+        if len(base) != 1 or base[0]['dimension'] != 0 or base[0]['id'] != ids[0]:
+            raise ValueError('The installed map layout conflicts with the saved instances.')
+        group = next(g for g in groups if g['map'] == name)
+        item = next(s for s in sets if s['map'] == name)
+        for dimension, identifier in enumerate(ids[1:], 1):
+            if any(row['id'] == identifier for row in result['partitions']):
+                raise ValueError('A map ID is already allocated. Existing saves were preserved.')
+            group['partitions'].append(dict(group['partitions'][0], id=identifier, dimension=dimension))
+            result['partitions'].append(dict(base[0], id=identifier, dimension=dimension))
+        if name == HAGGA:
+            item.update(replicas=len(ids), partitions=ids[:])
+            for row in result['partitions']:
+                if row['map'] == name:
+                    row['sietchName'] = layout['names'][row['dimension']]
+        elif len(ids) > 1:
+            result.setdefault('mapInstancingModes', {})[name] = 'ClassicalInstancing'
+    return result
 
 
 def add_map_updates(world, script):
