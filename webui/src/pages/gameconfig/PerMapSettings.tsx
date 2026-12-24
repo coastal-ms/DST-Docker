@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, withOnlinePlayerGuard } from '../../api/client'
 import { NumericSettingControl, RETAIL_SETTING_GUIDANCE } from './OfficialRetailServerSettingsCard'
@@ -34,7 +35,15 @@ function validation(field: Field, value: string) {
   return ''
 }
 
-export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = '', scopeLocked = false }: { onDirtyChange?: (dirty: boolean) => void; onTargetChange?: (target: string) => void; initialTarget?: string; scopeLocked?: boolean }) {
+export type MapEditor = {
+  label: string
+  fields: Field[]
+  values: Record<string, string>
+  overridden: boolean
+  busy: boolean
+  change: (key: string, value: string) => void
+}
+export function PerMapSettings({ actions, children, onDirtyChange, onTargetChange, initialTarget = '', scopeLocked = false }: { actions?: HTMLElement | null; children?: (map?: MapEditor) => React.ReactNode; onDirtyChange?: (dirty: boolean) => void; onTargetChange?: (target: string) => void; initialTarget?: string; scopeLocked?: boolean }) {
   const [targets, setTargets] = useState<Target[]>([globalTarget])
   const [target, setTarget] = useState(() => initialTarget || 'global')
   const [file, setFile] = useState<File>(() => { return 'server' })
@@ -45,6 +54,11 @@ export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  useEffect(() => {
+    if (!actions || !message) return
+    const timer = window.setTimeout(() => setMessage(''), 5000)
+    return () => window.clearTimeout(timer)
+  }, [actions, message])
   const [restartTick, setRestartTick] = useState(0)
   const [restartInFlight, setRestartInFlight] = useState(false)
   const [mapProgress, setMapProgress] = useState<{ phase: string; detail: string } | null>(null)
@@ -75,6 +89,7 @@ export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = 
       const available = [globalTarget, ...catalog.targets.filter(item => item.id !== 'global' && /^(?:Survival|DeepDesert|PolarCap)_[1-9][0-9]*$/.test(item.map))]
       setTargets(available)
       if (!available.some(item => item.id === selected)) { setTarget('global'); onTargetChange?.('global'); return }
+      if (children && selected === 'global') return
       const result = await api<Snapshot>(`/api/docker/map-settings?target=${encodeURIComponent(selected)}&file=${kind}`)
       if (request !== sequence.current) return
       if (selected) {
@@ -97,7 +112,7 @@ export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = 
     } catch { /* Editing remains available when browser storage is disabled. */ }
   }, [target, file, snapshot, snapshotMatches, values, dirty])
   const select = (nextTarget: string, nextFile: File) => {
-    if (scopeLocked && nextTarget !== target) return
+    if (scopeLocked && (!children || global) && nextTarget !== target) return
     if (nextTarget === target && nextFile === file) return
     if (dirty && snapshotMatches && snapshot) {
       drafts.current.set(draftKey(target, file), { snapshot, values })
@@ -164,7 +179,17 @@ export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = 
   }, [target, file, restartTick])
   const categories = [...new Set(fields.map(field => field.group))]
   const visible = fields.filter(field => (!category || field.group === category) && `${field.label} ${field.key} ${field.help ?? ''}`.toLowerCase().includes(query.toLowerCase()))
-  return <section className="card space-y-4 p-4 sm:p-5" aria-label="Per-map settings">
+  const saveButton = <button type="button" className="btn-primary" disabled={!dirty || !!invalid || busy || !snapshot?.adapterReady} onClick={() => void save(false)}>{global ? 'Save global defaults' : 'Save map settings'}{dirty ? ` (${Object.keys(changes).length})` : ''}</button>
+  return <section className={children ? 'wr-shell' : 'card space-y-4 p-4 sm:p-5'} aria-label="Per-map settings">
+    {children ? <div className="wr-scope">
+      <label className="flex items-center gap-3 text-sm font-semibold">Editing
+        <select className="map-management-input" value={target} disabled={busy || dirty || (global && scopeLocked)} onChange={e => select(e.target.value, 'server')}>
+          {targets.map(t => <option key={t.id} value={t.id}>{t.id === 'global' ? 'Global settings' : t.label}</option>)}
+        </select>
+      </label>
+      <span className="text-sm text-text-muted">{global ? 'For maps using Global' :
+        snapshotMatches ? snapshot.overridden ? 'Independent map copy' : 'Using Global · Saving creates a map copy' : ''}</span>
+    </div> : <>
     <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-lg font-semibold">Map settings</h2><p className="mt-1 text-sm text-text-muted">{label} · {fileNames[file]}</p></div><span className="rounded border border-border px-3 py-1 text-sm">{dirty ? 'Unsaved changes' : snapshot?.pendingRestart ? snapshot.running === false ? 'Saved · next start' : 'Saved · pending restart' : global ? 'Global defaults' : 'Saved settings'}</span></div>
     <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
       <label className="space-y-1 text-sm">Map<select aria-label="Map" className="map-management-input w-full" value={target} disabled={busy || scopeLocked} onChange={event => select(event.target.value, file)}>{!targets.length && <option value="">Select a map</option>}{targets.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
@@ -174,16 +199,19 @@ export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = 
       <label className="space-y-1 text-sm">Setting category<select aria-label="Setting category" className="map-management-input w-full" value={category} onChange={event => setCategory(event.target.value)}><option value="">All ({fields.length})</option>{categories.map(group => <option key={group}>{group}</option>)}</select></label>
       <label className="space-y-1 text-sm">Find a setting<input className="map-management-input w-full" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name, key or description" /></label>
     </div>
+    </>}
+    {children && global && children()}
     {busy && !snapshotMatches && <p role="status">Loading map settings…</p>}
     {!snapshotMatches && error && <p role="alert" className="text-danger">{error}</p>}
-    {!global && mapProgress && <div role="status" aria-live="polite" className="flex items-center gap-3 rounded-lg border border-border p-3 text-sm">
+    {!global && mapProgress && (!children || restartInFlight || mapProgress.phase === 'Restart failed') && <div role="status" aria-live="polite" className="flex items-center gap-3 rounded-lg border border-border p-3 text-sm">
       {restartInFlight && <Icon name="Loader2" size={18} className="animate-spin shrink-0" />}
       <p><strong>{mapProgress.phase}</strong> · {mapProgress.detail}</p>
     </div>}
     {snapshotMatches && <>
-      <details className="rounded-lg border border-border p-3 text-sm"><summary className="cursor-pointer">How these settings apply</summary><p className="mt-1 text-text-muted">{global ? 'Defaults for all maps. A map with its own saved file keeps that copy. Changes apply at the next map start.' : snapshot.overridden ? 'This map uses its own saved file. Future global edits will not replace it.' : 'Currently using the global file. Saving creates an independent copy for this map.'}{!global && ' Changes take effect when this map starts again.'}</p></details>
+      {!children && <details className="rounded-lg border border-border p-3 text-sm"><summary className="cursor-pointer">How these settings apply</summary><p className="mt-1 text-text-muted">{global ? 'Defaults for all maps. A map with its own saved file keeps that copy. Changes apply at the next map start.' : snapshot.overridden ? 'This map uses its own saved file. Future global edits will not replace it.' : 'Currently using the global file. Saving creates an independent copy for this map.'}{!global && ' Changes take effect when this map starts again.'}</p></details>}
       {!snapshot.adapterReady && <p className="text-warning">This map needs the updated DST adapter before per-map saves are available. Existing settings are preserved.</p>}
-      {!global && snapshot.pendingRestart && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 p-3"><p><strong>{snapshot.running === false ? 'Saved for next start' : 'Pending restart'}</strong> · {snapshot.running === false ? `${label} is stopped. Its saved settings will load when it next starts.` : `Saved settings for ${label} have not been loaded by a new map process.`}</p>{snapshot.running !== false && <button type="button" className="btn-secondary" disabled={busy || dirty || restartInFlight} onClick={() => void restart()}>{restartInFlight ? 'Restart in progress…' : 'Restart this map'}</button>}<button type="button" className="btn-secondary" disabled={busy || dirty} onClick={() => void load(target, file)}>Check applied status</button></div>}
+      {children ? children({ label, fields, values, overridden: snapshot.overridden, busy: busy || !snapshot.adapterReady,
+        change: (key, value) => setValues(previous => ({ ...previous, [key]: value })) }) : <>
       {file === 'server' && <p className="text-sm text-text-muted">Custom Settings and UserGame PvP controls can overlap. Review both files when changing PvP.</p>}
       {file !== 'server' && <p className="text-sm text-text-muted">Structured settings are shown here. Complex arrays and startup console variables remain in the specialized global controls. Settings marked “Player files too” also require matching client configuration.</p>}
       <div aria-label="Map settings rows">{visible.map((field, index) => {
@@ -212,13 +240,20 @@ export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = 
         </div>
       })}</div>
       {!visible.length && <p>No settings match this filter.</p>}
+      </>}
+
+      {!global && snapshot.pendingRestart && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 p-3"><p><strong>{snapshot.running === false ? 'Saved for next start' : 'Pending restart'}</strong> · {snapshot.running === false ? `${label} is stopped. Its saved settings will load when it next starts.` : `Saved settings for ${label} have not been loaded by a new map process.`}</p>{snapshot.running !== false && <button type="button" className="btn-secondary" disabled={busy || dirty || restartInFlight} onClick={() => void restart()}>{restartInFlight ? 'Restart in progress…' : 'Restart this map'}</button>}<button type="button" className="btn-secondary" disabled={busy || dirty} onClick={() => void load(target, file)}>Check applied status</button></div>}
+      {children && invalid && <p role="alert" className="text-danger">Review the highlighted values before saving.</p>}
       <div className="sticky bottom-2 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-base p-3 shadow-lg" aria-label="Save map settings controls">
         {error && <p role="alert" className="w-full text-sm text-danger">Settings not saved. {error}</p>}
-        {message && <p role="status" className="w-full text-sm text-success">{message}</p>}
+        {message && (actions ? createPortal(
+          <div role="status" className="fixed bottom-4 right-4 z-40 max-w-[min(28rem,92vw)] rounded-lg border border-border-bright bg-surface px-4 py-3 text-sm text-text shadow-xl">
+            {message} <button type="button" className="text-accent-bright underline" onClick={() => setMessage('')}>Dismiss</button>
+          </div>, document.body) : <p role="status" className="w-full text-sm text-success">{message}</p>)}
         {busy && <p role="status" className="w-full text-sm text-text-muted">Applying…</p>}
-        <button type="button" className="btn-primary" disabled={!dirty || !!invalid || busy || !snapshot.adapterReady} onClick={() => void save(false)}>{global ? 'Save global defaults' : 'Save map settings'}{dirty ? ` (${Object.keys(changes).length})` : ''}</button>
+        {actions ? createPortal(saveButton, actions) : saveButton}
         <button type="button" className="btn-secondary" disabled={!dirty || busy} onClick={() => { setValues(valuesFrom(snapshot)); setError('') }}>Discard changes</button>
-        <details className="relative"><summary className="btn-secondary cursor-pointer list-none">More</summary><div className="absolute bottom-full right-0 mb-2 flex w-52 flex-col gap-2 rounded-lg border border-border bg-base p-2 shadow-lg">
+        <details className="relative"><summary className="btn-secondary cursor-pointer list-none">{children ? 'Map options' : 'More'}</summary><div className="absolute bottom-full right-0 mb-2 flex w-52 flex-col gap-2 rounded-lg border border-border bg-base p-2 shadow-lg">
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => setValues(previous => {
           const next = { ...previous }
           for (const field of fields) {
@@ -228,12 +263,12 @@ export function PerMapSettings({ onDirtyChange, onTargetChange, initialTarget = 
           return next
         })}>Restore defaults</button>
         <button type="button" className="btn-secondary" disabled={busy || dirty} onClick={() => void load(target, file)}>Refresh</button>
-        {!global && <button type="button" className="btn-secondary" disabled={!snapshot.overridden || dirty || busy || !snapshot.adapterReady} onClick={() => void save(true)}>Use global settings</button>}
+        {!global && <button type="button" className="btn-secondary" disabled={!snapshot.overridden || dirty || busy || !snapshot.adapterReady} onClick={() => void save(true)}>{children ? 'Replace entire map copy with Global' : 'Use global settings'}</button>}
         </div></details>
-        <span className="text-xs text-text-muted">Save now; apply at the next map start.</span>
+        <span className="text-xs text-text-muted">Changes apply at the next map start.</span>
       </div>
       <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm">View saved INI for {label}</summary><p className="my-2 text-xs text-text-muted">The saved file is shown here. Unsaved changes above are not included.</p><textarea className="map-management-input h-56 w-full font-mono text-xs" aria-label="Saved map INI" readOnly value={snapshot.raw} /></details>
     </>}
-    <div className="flex flex-wrap gap-3 text-sm"><button type="button" className="text-accent" disabled={busy || scopeLocked} onClick={() => select('global', file)}>Global defaults</button><Link to="/server-settings?section=tools" className="text-accent">Specialized editors</Link><Link to="/map?view=lifecycle" className="text-accent">Back to Maps &amp; memory</Link></div>
+    {!children && <div className="flex flex-wrap gap-3 text-sm"><button type="button" className="text-accent" disabled={busy || scopeLocked} onClick={() => select('global', file)}>Global defaults</button><Link to="/server-settings?section=tools" className="text-accent">Specialized editors</Link><Link to="/map?view=lifecycle" className="text-accent">Back to Maps &amp; memory</Link></div>}
   </section>
 }

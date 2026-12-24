@@ -1,3 +1,4 @@
+import { SettingsApplyProgress } from '../src/components/SettingsApplyProgress'
 import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,7 +10,7 @@ const state = vi.hoisted(() => ({
   managed: true, stopped: false, outsideEdit: false, fail: '', events: [] as string[],
   docker: false, hostRunning: true, api: vi.fn(),
 }))
-vi.mock('../src/hooks/useStatus', () => ({ useStatus: () => ({
+vi.mock('../src/hooks/useStatus', () => ({ useStatusSnapshot: () => null, useStatus: () => ({
   status: { vm: { running: true }, bg: { state: state.stopped ? 'stopped' : 'running', gameServers: state.stopped ? [] : [{}] } },
   forceRefresh: async () => {},
 }) }))
@@ -17,7 +18,7 @@ vi.mock('../src/api/client', async original => ({ ...await original<typeof impor
 vi.mock('../src/pages/gameconfig/StartupSettingsSync', () => ({ StartupSettingsSync: () => null }))
 vi.mock('../src/pages/gameconfig/RegisTankSetup', () => ({ RegisTankSetup: () => null }))
 vi.mock('../src/pages/gameconfig/ServerIniBackups', () => ({ ServerIniBackups: () => null }))
-vi.mock('../src/pages/gameconfig/OfficialRetailServerSettingsCard', () => ({ OfficialRetailServerSettingsCard: () => <Draft id="official" /> }))
+vi.mock('../src/pages/gameconfig/OfficialRetailServerSettingsCard', () => ({ OfficialRetailServerSettingsCard: ({ children }: { children: () => React.ReactNode }) => <><Draft id="official" />{children()}</> }))
 vi.mock('../src/pages/GameConfig', () => ({ GameConfig: () => <Draft id="advanced" /> }))
 
 function Draft({ id }: { id: string }) {
@@ -237,13 +238,16 @@ it('reports a save failure after navigation and does not restart', async () => {
 
 it('saves Docker drafts while maps run without a confirmation or stop/start', async () => {
   vi.stubEnv('VITE_DST_EDITION','docker')
-  render(<ServerSettings initialSection="advanced" />)
-  fireEvent.click(screen.getByRole('button',{name:'Global custom settings'}))
+  render(<><SettingsApplyProgress /><ServerSettings initialSection="advanced" /></>)
+  fireEvent.click(screen.getByRole('button',{name:'File Tools'}))
   fireEvent.change(screen.getByLabelText('official value'),{target:{value:'live draft'}})
   fireEvent.click(screen.getByRole('button',{name:/Save settings/}))
   await waitFor(()=>expect(state.events).toEqual(['save:official:live draft']))
   expect(screen.queryByRole('alertdialog')).toBeNull()
-  expect(screen.getAllByText('Settings saved. Changes load at the next map start.').length).toBeGreaterThan(0)
+  const notice = screen.getByText('Settings saved. Changes load at the next map start.')
+  expect(notice.parentElement).toHaveClass('fixed')
+  fireEvent.click(screen.getByRole('button',{name:'Dismiss'}))
+  expect(notice).not.toBeInTheDocument()
   expect(state.stopped).toBe(false)
   expect(state.api.mock.calls.some(([path])=>String(path).includes('/commands/run/')||String(path).includes('reload-pods'))).toBe(false)
 })

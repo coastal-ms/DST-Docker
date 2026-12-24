@@ -144,7 +144,7 @@ export function DeepDesertPvpCard({ vmRunning }: Props) {
                 <label key={row.partitionId}
                        className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface-2/40 px-3 py-2 cursor-pointer">
                   <div className="min-w-0">
-                    <div className="text-sm text-text truncate">{row.serverDisplayName}</div>
+                    <div className="text-sm text-text truncate">{sorted.length > 1 && <>Deep Desert {row.dimension + 1} · </>}<span>{row.serverDisplayName}</span></div>
                     <div className="text-[11px] font-mono text-text-dim">
                       {row.map} • partition {row.partitionId} • dimension {row.dimension}
                       {row.gamePort > 0 ? ` • UDP ${row.gamePort}` : ''} • {row.ready ? 'Ready' : row.phase}
@@ -154,7 +154,7 @@ export function DeepDesertPvpCard({ vmRunning }: Props) {
                     <input type="checkbox" checked={selected.has(row.partitionId)} disabled={saving}
                            onChange={e => togglePartition(row.partitionId, e.target.checked)}
                            className="accent-ibad" />
-                    PvP
+                    {selected.has(row.partitionId) ? 'PvP' : 'PvE'}
                   </span>
                 </label>
               ))}

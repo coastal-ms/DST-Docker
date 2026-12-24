@@ -20,6 +20,37 @@ class FakeEngine:
 
 
 class ManagerTests(unittest.TestCase):
+    def test_parallel_game_stop_waits_for_every_map_before_infrastructure(self):
+        maps = {'game-1','game-2','game-38'}
+        state = {'id':'project', 'desiredState':'running', 'memoryBalancingEnabled':True,
+                 'services':{name:{'id':name} for name in [*maps,'director','gateway']}}
+        barrier = threading.Barrier(len(maps), timeout=3)
+        finished = set()
+        def stop(identifier, project, action):
+            self.assertEqual((project,action), ('project','stop'))
+            self.assertEqual(state['desiredState'], 'stopped')
+            if identifier in maps:
+                barrier.wait()
+                finished.add(identifier)
+            else:
+                self.assertEqual(finished, maps)
+        engine = Mock()
+        engine.lifecycle.side_effect = stop
+        with patch.object(manager,'save'), patch.object(manager,'public_state'):
+            manager.stop_services(state,engine)
+        self.assertEqual(engine.lifecycle.call_count, 5)
+
+    def test_failed_map_stop_still_attempts_peers_and_preserves_dependencies(self):
+        state = {'id':'project','services':{name:{'id':name} for name in ['game-1','game-2','director']}}
+        engine = Mock()
+        def stop(identifier, project, action):
+            if identifier == 'game-1':
+                raise RuntimeError('shutdown failed')
+        engine.lifecycle.side_effect = stop
+        with patch.object(manager,'save'), self.assertRaisesRegex(RuntimeError,'shutdown failed'):
+            manager.stop_services(state,engine)
+        self.assertCountEqual([call.args[0] for call in engine.lifecycle.call_args_list], ['game-1','game-2'])
+
     def test_status_keeps_interrupted_cleanup_visible_without_dispatching_deletion(self):
         state = {'id': 'a'*32, 'phase': 'database-ready', 'backupCleanup': {'id': 'b'*32, 'phase': 'preparing'}}
         engine = Mock(spec=manager.Engine)
@@ -290,7 +321,21 @@ class ManagerTests(unittest.TestCase):
                 {'availableBytes': 10*gib, 'swapFreeBytes': 0}, {'availableBytes': 18*gib, 'swapFreeBytes': 0}]))
             patches.enter_context(patch.object(manager, 'wait_for_maintenance_map',
                 side_effect=lambda _, __, partition: starts.append((f'game-{partition}', 'ready'))))
-            manager.start_services(state, engine)
+            with patch.object(manager, 'save'):
+                manager.start_services(state, engine)
+                cascade = starts.copy()
+                starts.clear()
+                state['mapStartup'] = 'parallel'
+                with patch.object(manager.resource_policy, 'host_capacity', return_value={'availableBytes':64*gib}):
+                    manager.start_services(state, engine)
+                self.assertEqual([name for name, action in starts if name.startswith('game-') and action == 'start'],
+                                 ['game-1','game-2','game-8','game-41'])
+                self.assertFalse(any(action == 'ready' for _, action in starts))
+                state.update(mapStartup='cascading', memoryBalancingEnabled=False)
+                starts.clear()
+                with patch.object(manager.resource_policy, 'host_capacity', return_value={'availableBytes':64*gib, 'swapFreeBytes':0}):
+                    manager.start_services(state, engine)
+                self.assertEqual(starts, cascade)
         self.assertEqual(starts,[('partitions','verified'),('text-router','start'),('director','start'),('game-2','start'),
                                  ('game-2','ready'),('game-1','start'),('game-1','ready'),('gateway','start'),
                                  ('game-41','start'),('game-41','ready'),('game-8','start'),('game-8','ready')])
@@ -405,6 +450,15 @@ class ManagerTests(unittest.TestCase):
             self.assertFalse(result['enabled']);self.assertEqual(state['classicAutomaticMaps'],['Story'])
             save.assert_called_once_with(state)
             self.assertFalse(manager.dispatch({'action':'memory.policy'},engine)['enabled'])
+            for choice in ('cascading', 'parallel'):
+                result = manager.dispatch({'action':'memory.policy.set','startup':choice},engine)
+                self.assertEqual(result, {'enabled':False,'startup':choice})
+                self.assertEqual(manager.dispatch({'action':'memory.policy'},engine),result)
+            self.assertEqual(manager.dispatch({'action':'memory.policy.set','enabled':True},engine),
+                             {'enabled':True,'startup':'parallel'})
+            for bad in (None, 'off', True):
+                with self.assertRaises(ValueError):
+                    manager.dispatch({'action':'memory.policy.set','startup':bad},engine)
             with self.assertRaises(ValueError):manager.dispatch({'action':'memory.policy.set','enabled':'false'},engine)
         engine.lifecycle.assert_not_called()
 

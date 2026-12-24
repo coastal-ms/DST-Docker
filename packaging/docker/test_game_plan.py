@@ -22,6 +22,38 @@ class GamePlanTests(unittest.TestCase):
 
     def plan(self):return plan_world(self.project,self.profile,self.template,self.assets,self.database)
 
+    def test_two_named_sietches_and_two_deserts(self):
+        import manager
+        from unittest.mock import patch, Mock
+        from world_template import installed_template, instance_layout
+        for r in self.template['partitions']:
+            r.update(dimension=0,blocked=False,definition={})
+        groups=[{'map':r['map'],'partitions':[{'id':r['id'],'dimension':0}]} for r in self.template['partitions']]
+        self.template['world']['spec']['database']={'template':{'spec':{'deployment':{'spec':{'worldPartitions':groups}}}}}
+        state={'id':self.project,'profile':self.profile,'database':self.database,'worldPlan':self.plan(),
+               'partitionPlan':{'sha256':'example','rows':self.template['partitions']},
+               'desiredState':'running','services':{'game-1':{'phase':'prepared','id':'one'}}}
+        engine=Mock(spec=manager.Engine)
+        engine.assert_owned.return_value={'State':{'Status':'exited'}}
+        request={'previous':[[1,''],[8,'']],'names':['North Base','South Base'],'deserts':2}
+        with patch.object(manager,'read_template',return_value=self.template), patch.object(manager,'assets_state',return_value=self.assets), patch.object(manager,'save'):
+            with self.assertRaises(ValueError):manager.configure_instances(state,engine,request)
+            state['desiredState']='stopped'
+            manager.configure_instances(state,engine,request)
+            with self.assertRaises(ValueError):manager.configure_instances(state,engine,request)
+        template=installed_template(self.template,state)
+        plan=state['worldPlan']
+        self.assertEqual(plan,plan_world(self.project,self.profile,template,self.assets,self.database))
+        self.assertEqual([g['sietchName'] for g in plan['games'] if g.get('sietchName')],request['names'])
+        self.assertEqual(set(manager.startup_map_limits(state,plan)),{1,2,8,100,101})
+        self.assertEqual([r['dimension'] for r in template['partitions']],[0,0,0,1,1])
+        self.assertEqual(len({g['gamePort'] for g in plan['games']}),5)
+        self.assertEqual(state['mapInstances']['DeepDesert_1'],[8,101])
+        for names in [['One'],['One','one'],['North','bad,command'],['One',"bad'name"]]:
+            with self.assertRaises(ValueError):instance_layout(plan,names,2)
+        with self.assertRaises(ValueError):instance_layout(plan,request['names'],1)
+        self.assertEqual(instance_layout(plan,['A','B','C'],2)['Survival_1'],[1,100,102])
+
     def test_explicit_map_memory_survives_a_fresh_world_plan_without_changing_stock_defaults(self):
         plan=plan_world(self.project,self.profile,self.template,self.assets,self.database,{'Survival_1':16*1024**3})
         self.assertEqual(plan['maps'][0]['memoryBytes'],16*1024**3)

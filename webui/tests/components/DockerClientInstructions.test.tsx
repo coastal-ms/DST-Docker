@@ -34,3 +34,17 @@ it('prevents sharing an incomplete list when saved timer settings cannot be read
   expect(screen.getByRole('button', { name: 'Copy instructions' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Download instructions' })).toBeDisabled()
 })
+
+it('copies just the selected player file and groups timer lines under one section', async () => {
+  vi.mocked(getLandclaimTimer).mockResolvedValue({ server: { available: true, enabled: true }, clientBlock: '[Player]\nTimer=2' } as never)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  render(<DockerClientInstructions entries={entries} ready />)
+  for (const [name, expected] of [['Game.ini', '[Player]\r\nPlayerInventoryStartingSize=125\r\nTimer=2'],
+                                  ['Engine.ini', '[ConsoleVariables]\r\nVehicle.MaxVehiclesPerPlayer=6']]) {
+    fireEvent.click(screen.getByRole('button', { name }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy ' + name }))
+    await screen.findByText(name + ' settings copied.')
+    expect(writeText).toHaveBeenLastCalledWith(expected)
+  }
+})

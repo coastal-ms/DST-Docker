@@ -53,6 +53,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     )
   }
 
+  const dockerSettings = import.meta.env.VITE_DST_EDITION === 'docker' && pathname === '/server-settings'
   return (
     <div className={`dst-app-shell h-full w-full max-w-full flex flex-col overflow-hidden ${commandDeck ? 'command-deck' : ''}`}>
       <DecoupleNoticeModal />
@@ -69,15 +70,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           <main ref={mainRef} data-app-scroll-container={commandDeck && !spatialHome ? undefined : ''}
             data-app-scroll-host={commandDeck && !spatialHome ? '' : undefined}
             className={`flex-1 min-h-0 min-w-0 max-w-full overflow-x-hidden ${commandDeck && !spatialHome ? 'overflow-y-hidden' : 'overflow-y-auto'} overscroll-y-contain`}>
-            <div className={commandDeck ? 'w-full min-w-0' : `w-full min-w-0 ${pathname === '/map' || playerWorkspace ? 'max-w-none' : 'max-w-7xl mx-auto'} px-3 ${liveMap || playerWorkspace ? 'py-2' : 'pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:py-6'} sm:px-4 md:px-6`}>
+            <div className={commandDeck ? 'w-full min-w-0' : `w-full min-w-0 ${pathname === '/map' || playerWorkspace || dockerSettings ? 'max-w-none' : 'max-w-7xl mx-auto'} px-3 ${liveMap || playerWorkspace ? 'py-2' : 'pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:py-6'} sm:px-4 md:px-6`}>
               {commandDeck && !spatialHome
                 ? <Suspense fallback={<div role="status" className="p-6">Opening workspace...</div>}>
                     <SpatialFrame tools>
-                      <SectionJumpNav containerRef={mainRef} />
+                      {!dockerSettings && <SectionJumpNav containerRef={mainRef} />}
                       {children}
                     </SpatialFrame>
                   </Suspense>
-                : <>{pathname !== '/' && <SectionJumpNav containerRef={mainRef} />}{children}</>}
+                : <>{pathname !== '/' && !dockerSettings && <SectionJumpNav containerRef={mainRef} />}{children}</>}
             </div>
           </main>
         </div>

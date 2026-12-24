@@ -59,6 +59,11 @@ describe('font scale preference', () => {
     const commandDeckCss = readFileSync(resolve(process.cwd(), 'src/layout/commandDeck.css'), 'utf8')
     const signalCss = readFileSync(resolve(process.cwd(), 'src/theme/signal.css'), 'utf8')
     const spatialCss = readFileSync(resolve(process.cwd(), 'src/pages/workspaces/spatial.css'), 'utf8')
+    const density = readFileSync(resolve(process.cwd(), 'src/layout/portalDensity.css'), 'utf8')
+    const sidebar = readFileSync(resolve(process.cwd(), 'src/layout/Sidebar.tsx'), 'utf8')
+    expect(density).not.toMatch(/\.dst-sidebar[^{}]*\{[^}]*font-size:\s*\d+px/)
+    expect(density).toMatch(/\.dst-sidebar:not[^{}]*\{[^}]*width:[^}]*var\(--text-base\)/)
+    expect(sidebar).toContain('text-base leading-snug')
     const scaleBlock = css.match(/\[data-dst-font-scale\]\s*\{([\s\S]*?)\n\s*\}/)?.[1] ?? ''
     expect(scaleBlock).toContain('--text-sm: calc(0.875rem * var(--dst-font-scale))')
     expect(scaleBlock).not.toMatch(/\bfont-size\s*:/)

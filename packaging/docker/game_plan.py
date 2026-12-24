@@ -76,7 +76,8 @@ def plan_world(project,profile,template,assets,database,memory_overrides=None,sw
                 raise ValueError('Map memory must be between 256 MiB and 128 GiB.')
             row['memoryBytes']=value
     games=[{'partition':row['id'],'map':row['map'],'gamePort':base+row['id']-1,
-            'igwPort':base+2000+row['id']-1} for row in template['partitions']]
+            'igwPort':base+2000+row['id']-1,
+            **({'sietchName':row['sietchName']} if 'sietchName' in row else {})} for row in template['partitions']]
     all_ports=list(ports.values())+[game[key] for game in games for key in ['gamePort','igwPort']]
     if any(port>65535 for port in all_ports) or len(all_ports)!=len(set(all_ports)):
         raise ValueError('Choose a lower game-port base; the world port ranges overlap or exceed 65535.')

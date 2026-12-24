@@ -185,7 +185,8 @@ function Save-DuneDockerMapSettings {
     if(-not $Request.inherit){
         if($Request.updates -isnot [hashtable] -or $Request.updates.Count -eq 0){throw 'Review at least one settings change.'}
         if($Request.file -eq 'server'){
-            $updates=$Request.updates.Clone();$updates.DifficultyLevel='Custom'
+            $updates=$Request.updates.Clone()
+            if (-not $updates.ContainsKey('DifficultyLevel') -and $raw -notmatch $script:DuneProfileComment) { $updates.DifficultyLevel='Custom' }
             $raw=ConvertTo-DuneRetailServerSettingsUpdatedRaw -Raw $raw -Updates $updates -AllowMapPvp
         }else{
             $updates=@(foreach($id in $Request.updates.Keys){

@@ -52,7 +52,7 @@ export default function DockerResourcesCard() {
   const blocked = busy
   return <CollapsibleCard id="docker-resources" title="Docker resources" icon="Cpu" subtitle="Set the server RAM budget and each map’s limits.">
     {!resources && error && <p role="alert" className="text-danger mb-3">{error}</p>}
-    {!allocation || !resources ? <p className="text-text-muted">{error ? 'Resource information is unavailable.' : 'Loading resourcesâ€¦'}</p> : <form onSubmit={save} className="space-y-4">
+    {!allocation || !resources ? <p className="text-text-muted">{error ? 'Resource information is unavailable.' : 'Loading resources...'}</p> : <form onSubmit={save} className="space-y-4">
       <p className="text-sm text-text-muted">Docker has {(resources.host.memoryBytes / 1024 ** 3).toFixed(1)} GiB RAM and {resources.host.cpus} logical CPUs available. All maps share the available CPU unless you choose an optional limit. Running maps have {resources.reservedMemoryGiB.toFixed(1)} GiB of RAM allocated.</p>
       {!resources.configured && !resources.pending && <p className="text-sm text-text-muted">Existing map RAM limits are shown below. Review and save your per-map allocations.</p>}
       <fieldset className="space-y-2">
@@ -75,7 +75,7 @@ export default function DockerResourcesCard() {
       {resources.pending && <p role="status" className="text-warning">An allocation was interrupted. Retry the saved allocation to finish verifying its container limits.</p>}
       {allocation.maps.length > 0 ? <>
         <label className="block text-sm">Find a map<input className={`${inputClass} w-full`} type="search" placeholder="Search by map name" value={query} onChange={e => setQuery(e.target.value)} /></label>
-        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="text-left">Map</th><th>RAM per instance (GiB)</th>{showCpuLimits && <th>CPU limit Â· blank shares all</th>}</tr></thead><tbody>
+        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="text-left">Map</th><th>RAM per instance (GiB)</th>{showCpuLimits && <th>CPU limit (leave blank to share all CPUs)</th>}</tr></thead><tbody>
           {allocation.maps.filter(row => `${row.map} ${mapLabel(row.map)}`.toLowerCase().includes(query.toLowerCase())).map(row => <tr key={row.map}>
             <td className="py-2 pr-3">{mapLabel(row.map)}</td>
             <td className="p-2"><input className={`${inputClass} w-24`} aria-label={`${row.map} RAM`} type="number" min={0.25} max={allocation.memoryGiB === null || Number.isNaN(allocation.memoryGiB) ? 128 : Math.min(128, allocation.memoryGiB - 2)} step={0.25} required disabled={blocked || resources.pending} value={row.memoryGiB} onChange={e => updateMap(row.map, 'memoryGiB', Number(e.target.value))} /></td>
@@ -85,7 +85,7 @@ export default function DockerResourcesCard() {
       </> : <p className="text-sm text-text-muted">Per-map controls appear after world setup.</p>}
       <div className="sticky bottom-2 z-10 rounded-lg border border-border bg-base p-3" aria-label="Resource allocation save controls">
         {error && <p role="alert" className="mb-2 text-sm text-danger">{error}</p>}
-      <button className="btn-primary" type="submit" disabled={blocked}>{busy ? 'Savingâ€¦' : resources.pending ? 'Retry allocation' : 'Save allocations'}</button>
+      <button className="btn-primary" type="submit" disabled={blocked}>{busy ? 'Saving...' : resources.pending ? 'Retry allocation' : 'Save allocations'}</button>
       {message && <p role="status" className="text-success">{message}</p>}
       </div>
     </form>}

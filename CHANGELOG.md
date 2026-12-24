@@ -1,5 +1,19 @@
 # DST Docker changelog
 
+## [1.1.17]
+
+- Edit in-game settings by map in Server Settings. Additional settings have their own list and search.
+- Adjust values with switches, sliders and exact numbers. Review related controls and undo edits before saving.
+- Choose a difficulty preset, adjust the multiplayer Landsraad cycle and tune sandworm threat from movement and harvesting.
+- Set independent clocks for Hagga Basin and Deep Desert. Polar Sink keeps its natural cycle, independent of those settings.
+- Choose parallel or cascading startup independently of memory balancing. Maps shut down together and show Stopping while unloading.
+- Complete Blood and Ice for an offline player and unlock the four campaign devices while leaving optional contracts available.
+- Choose base backup maps and select automatic Coriolis rotation or any layout from 0 through 11.
+- Switch difficulty without losing independent edits, restore Custom values and keep Save visible while scrolling.
+- Add Hagga Sietches with distinct names and choose PvP separately for each Deep Desert.
+- Copy saved player settings for Game.ini and Engine.ini separately from Player Compatibility.
+- Match Server Settings and sidebar text to Appearance, with compact footer actions and grouped player instructions.
+
 ## [1.1.16]
 
 - Repair missing map entries on battlegroup start or restart, including Polar Sink for Going with the Flow.

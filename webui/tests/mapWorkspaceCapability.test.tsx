@@ -29,7 +29,7 @@ vi.mock('../src/pages/WickMaps', () => ({
 vi.mock('../src/pages/MapSpinUp', () => ({
   MapSpinUp: () => <div>Lifecycle fixture</div>,
 }))
-vi.mock('../src/pages/gameconfig/PerMapSettings', () => ({ PerMapSettings: () => <div>Map settings fixture</div> }))
+vi.mock('../src/pages/ServerSettings', () => ({ ServerSettings: () => <div>Map settings fixture</div> }))
 vi.mock('../src/pages/workspaces/MapLiveState', () => ({
   MapLiveState: () => {
     liveRender()
@@ -55,7 +55,7 @@ describe('Map workspace capability gating', () => {
     window.history.replaceState(null,'','/map?view=settings')
     render(<BrowserRouter><MapWorkspace /></BrowserRouter>)
     expect(await screen.findByText('Map settings fixture')).toBeInTheDocument()
-    expect(screen.getByRole('link',{name:'Settings'})).toHaveAttribute('href','/map?view=settings')
+    expect(screen.getByRole('link',{name:'Settings'})).toHaveAttribute('href','/server-settings')
     expect(screen.queryByText('Lifecycle fixture')).toBeNull()
   })
   it('renders and polls Live State only when the capability is advertised', async () => {

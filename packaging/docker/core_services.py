@@ -101,7 +101,7 @@ def game_spec(plan,partition,credentials,bridge_address,defaults):
         if name not in {'UserEngine.ini','UserGame.ini','UserServerCustomSettings.ini'}: raise ValueError('Invalid stock settings file.')
         files['home/dune/server/DuneSandbox/Saved/UserSettings/'+name]={'data':data,'uid':1000,'gid':65534,'mode':0o600}
     return {'environment':{'POD_UID':'dst-native-'+str(partition),'POD_NAME':'dst-'+plan['projectId']+'-game-'+str(partition),
-                           'POD_IP':bridge_address,'SERVER_INDEX':str(partition),'DST_MAP_SETTINGS_VERSION':'1','FARM_NAME':identity,
+                           'POD_IP':bridge_address,'SERVER_INDEX':str(partition),'DST_MAP_SETTINGS_VERSION':'1','DST_CLOCK_VERSION':'1','FARM_NAME':identity,
                            'BATTLEGROUP_NAME':identity,'BATTLEGROUP':identity,'BATTLEGROUP_DISPLAY_NAME':identity,
                            'BATTLEGROUP_TITLE':plan['profile']['name'],'FuncomLiveServices__RmqTlsEnabled':'true',
                            'FuncomLiveServices__ServiceAuthToken':credentials['token'],
