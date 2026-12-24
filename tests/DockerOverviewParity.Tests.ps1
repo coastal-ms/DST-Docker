@@ -17,6 +17,13 @@ Describe 'Docker Overview current observations' {
         $service.desiredState='running';$service.gameReady=$true
         Get-DuneDockerGamePhase $service @{phase='completed'} | Should -Be 'Running'
     }
+    It 'distinguishes unstarted maps from maps that exited during a failed cascade' {
+        $operation=@{action='services.start';phase='failed';startedAt=200;waitingForMap='Overmap'}
+        $service=@{component='game-1';state='exited';desiredState='running';startedAt=100}
+        Get-DuneDockerGamePhase $service $operation | Should -Be 'Pending'
+        $service.startedAt=210
+        Get-DuneDockerGamePhase $service $operation | Should -Be 'Failed'
+    }
     It 'shows an old exit as queued and a new exit as failed during restart' {
         $service=@{component='game-41';state='exited';desiredState='running';startedAt=100}
         $operation=@{action='services.restart';phase='running';startedAt=200}

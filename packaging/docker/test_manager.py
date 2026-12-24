@@ -20,6 +20,19 @@ class FakeEngine:
 
 
 class ManagerTests(unittest.TestCase):
+    def test_missing_report_recovery_and_update_message(self):
+        state={'operation':{'action':'services.start','phase':'running'},
+               'worldPlan':{'maps':[{'map':'Overmap','partitions':[2]}]}}
+        status={'database':{'health':'healthy'},'connectionServices':[],
+                'services':[{'component':key,'state':'running'} for key in ('game-2','director','text-router')]}
+        def wait(_):
+            with self.assertRaisesRegex(manager.OperationBusyError,'Overmap'):
+                manager.dispatch({'action':'portal-update.reserve','id':'b'*32},FakeEngine())
+            status['services'][0]['gameReady']=True
+        with patch.object(manager,'save'), patch.object(manager,'project_state',return_value=state), patch.object(manager,'public_state',return_value=status), patch.object(manager.resource_policy,'host_capacity',return_value={'availableBytes':8*1024**3}), patch.object(manager.time,'sleep',side_effect=wait):
+            manager.wait_for_maintenance_map(state,FakeEngine(),2)
+        self.assertNotIn('waitingForMap',state['operation'])
+
     def test_parallel_game_stop_waits_for_every_map_before_infrastructure(self):
         maps = {'game-1','game-2','game-38'}
         state = {'id':'project', 'desiredState':'running', 'memoryBalancingEnabled':True,

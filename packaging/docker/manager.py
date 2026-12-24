@@ -1025,6 +1025,12 @@ def wait_for_update_queues(state, engine):
 
 def wait_for_maintenance_map(state, engine, partition):
     name = f'game-{partition}'
+    operation = state.get('operation', {})
+    label = next((row['map'] for row in state.get('worldPlan', {}).get('maps', [])
+                  if partition in row.get('partitions', [])), name)
+    if operation.get('action') in ('services.start', 'services.restart') and operation.get('phase') == 'running':
+        operation['waitingForMap'] = label
+        save(state)
     deadline = time.monotonic() + 360
     while time.monotonic() < deadline:
         if resource_policy.host_capacity()['availableBytes'] < resource_policy.SERVICE_RESERVE:
@@ -1037,9 +1043,11 @@ def wait_for_maintenance_map(state, engine, partition):
         if any(services[component]['state'] != 'running' for component in (name, 'director', 'text-router')):
             raise ValueError(f'{name} or a required game service exited during startup.')
         if services[name].get('gameReady') is True:
+            operation.pop('waitingForMap', None)
             return
         time.sleep(3)
-    raise ValueError(f'{name} did not report ready within six minutes.')
+    reason = 'No fresh Director report' if 'gameReady' not in services[name] else 'Director still reports the map is loading'
+    raise ValueError(f'{label} ({name}) readiness timed out after six minutes. {reason}. Check the map and Director logs, then retry Start.')
 
 
 def repair_startup_partitions(state, engine):
@@ -2171,7 +2179,12 @@ def dispatch(request, engine=None, *, resume_running_only=False):
         if action == 'portal-update.reserve':
             if not re.fullmatch(r'[a-f0-9]{32}', str(request.get('id', ''))): raise ValueError('Invalid update identifier.')
             if state.get('portalUpdate') or state.get('operation', {}).get('phase') == 'running':
-                raise OperationBusyError('Wait for maintenance to finish before updating DST Docker.')
+                op = state.get('operation') or {}
+                if state.get('portalUpdate'):
+                    raise OperationBusyError('A DST Docker update is already in progress.')
+                if op.get('waitingForMap'):
+                    raise OperationBusyError(f"Battlegroup startup is waiting for {op['waitingForMap']} to report ready. Retry the update after startup.")
+                raise OperationBusyError(f"Wait for the current operation ({op.get('action', 'server task')}) to finish before updating DST Docker.")
             metadata = public_state(state, engine)
             if any(row.get('phase') in {'running','preparing'} for row in metadata.get('backups', [])):
                 raise OperationBusyError('Wait for backups to finish before updating DST Docker.')

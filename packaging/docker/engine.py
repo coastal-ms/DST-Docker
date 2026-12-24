@@ -327,9 +327,24 @@ class Engine:
 
     def game_heartbeats(self,identifier,project):
         self.assert_owned(identifier,project,'director')
+        # Docker can return HTTP 200 with an empty stream when an older
+        # json-file record is corrupt. Narrow the tail, never the freshness check.
+        for tail in (3000, 500, 100, 20):
+            try:
+                result = self._director_reports(identifier, tail)
+            except (EngineError, http.client.HTTPException, OSError):
+                if tail == 20:
+                    raise EngineError('Game heartbeat observations are unavailable.')
+                continue
+            if result:
+                return result
+        return {}
+
+    def _director_reports(self, identifier, tail):
         connection=EngineConnection()
+        connection.timeout = 2
         try:
-            connection.request('GET','/containers/'+identifier+'/logs?stdout=1&stderr=1&since='+str(int(time.time())-35)+'&tail=3000')
+            connection.request('GET','/containers/'+identifier+'/logs?stdout=1&stderr=1&since='+str(int(time.time())-35)+'&tail='+str(tail))
             response=connection.getresponse();raw=response.read(1024*1024)
             if response.status!=200:raise EngineError('Game heartbeat observations are unavailable.')
         finally:connection.close()
