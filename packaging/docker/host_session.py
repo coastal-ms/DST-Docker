@@ -48,6 +48,11 @@ def running_distros():
     text=raw.decode('utf-16le' if b'\x00' in raw else 'utf-8-sig')
     return [line.strip() for line in text.splitlines() if line.strip()]
 
+def atlas_cpus():
+    cores=os.cpu_count() or 1
+    return f"{0.015 if cores==1 else cores*0.025:.3f}"
+
+
 class HostSession:
     def __init__(self,root):
         self.root=Path(root).resolve();self.directory=self.root/'host-session'
@@ -57,6 +62,7 @@ class HostSession:
         self.open_finished=threading.Event();self.open_finished.set()
     def docker(self,*args,**kwargs):return run(['docker',*args],**kwargs).stdout.decode('utf-8').strip()
     def compose(self,*args):
+        os.environ["DST_ATLAS_CPUS"]=atlas_cpus()
         command=['compose','-p',self.config['project']]
         for path in self.config['composeFiles']:command+=['-f',path]
         update=self.root/'update.compose.json'
@@ -650,6 +656,9 @@ def prepare_binding(root):
     override=root/'host.compose.json'
     # The parent install directory is private. Only this socket directory is exposed.
     value={'services':{'dst':{'environment':{'DST_HOST_PLATFORM':'wsl'},'volumes':[{'type':'bind','source':str(directory),'target':'/host-control','read_only':True}]}}}
+    # A 1.1.18 desktop session can outlive an upgrade. It reloads this
+    # override before Compose up but does not export DST_ATLAS_CPUS.
+    value['services']['atlas']={'cpus':'${DST_ATLAS_CPUS:-'+atlas_cpus()+'}'}
     write_json(override,value)
     # Public platform metadata only; no launcher paths, tokens or account data.
     marker=directory/'platform.json'

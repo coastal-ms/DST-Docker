@@ -1,5 +1,21 @@
 # DST Docker changelog
 
+## [17.0.4]
+
+- Limit Atlas collection and map readers together across the host. See the CPU budget and switch maps off in Setup or Settings.
+- Share live reads across viewers, skip hidden resource categories and keep one-second position updates on schedule.
+- Keep loaded maps when navigating away. Hidden maps release collection unless you select Keep this map live.
+- Keep the Atlas live refresh interval across Docker restarts, map changes and browser reloads.
+- Inherit Global World Rules individually. DST backs up old map copies and compares them with Global once during migration. Saved overrides survive later Global changes until you clear them.
+- Zoom into the 8K Hagga Basin map and explore Deep Desert and Polar Sink at up to 16K detail.
+- Browse map layers and places separately, keep update times visible, and see map points sooner while data loads.
+- Keep point-of-interest selections independent for Deep Desert, Hagga Basin and Polar Sink.
+- Keep the Live state map loaded when switching sections and remember the **Keep this map live** setting.
+- Follow smoother live markers and see recorded storm trails on supported maps.
+- Open the matching Game.ini or Engine.ini player instructions from World Rules or Additional Rules.
+- Sign in, browse, and edit files in File Browser while the game server restarts.
+- Apply custom base backup durations to each map’s own game settings at startup and preserve explicit global cooldown overrides.
+
 ## [1.1.18]
 
 - Recover fresh map readiness reports when older Director log entries cannot be read after a restart.

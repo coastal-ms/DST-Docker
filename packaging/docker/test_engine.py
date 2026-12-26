@@ -11,6 +11,31 @@ engine = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(engine)
 
 
+class AtlasBudgetTests(unittest.TestCase):
+    def test_combined_budget(self):
+        for count in (1, 2, 4, 8, 16, 32, 64, 128):
+            with patch.object(engine.os, 'cpu_count', return_value=count):
+                collector = 15_000_000 if count == 1 else count * 25_000_000
+                self.assertGreaterEqual(engine.atlas_reader_quota(), 10_000_000)
+                for readers in (1,2,3):
+                    self.assertLess(collector + readers * engine.atlas_reader_quota(readers), count * 50_000_000)
+
+    def test_adjust_only_owned_reader_without_restarting_game(self):
+        client=engine.Engine()
+        observed={'Id':'reader','HostConfig':{'NanoCpus':104_000_000}}
+        def update(method,path,body):
+            self.assertEqual((method,path),('POST','/containers/reader/update'))
+            observed['HostConfig'].update(body)
+        with patch.object(engine.os,'cpu_count',return_value=16), \
+                patch.object(client,'assert_owned',return_value=observed) as check, \
+                patch.object(client,'request',side_effect=update) as request:
+            for count in (1,2,3,3):
+                client.resize_map_observer('reader','world',8,count)
+                check.assert_called_with('reader','world','map-observer-8')
+                self.assertEqual(observed['HostConfig']['NanoCpus'],312_000_000//count)
+            self.assertEqual(request.call_count,3)
+
+
 class RecordingEngine(engine.Engine):
     def __init__(self, labels=None): self.calls=[]; self.labels=labels or {}
     def request(self, method, path, body=None, expected=None, timeout=30):
@@ -206,6 +231,7 @@ class EngineTests(unittest.TestCase):
                 return {}
         client=ReaderEngine();client.create_map_observer(project,8,'owned-game','preview_dst-map-control')
         spec=next(call[2] for call in client.calls if '/containers/create?' in call[1])
+        self.assertEqual(spec['HostConfig']['NanoCpus'], engine.atlas_reader_quota())
         self.assertEqual(spec['HostConfig']['PidMode'],'container:owned-game')
         self.assertEqual(spec['HostConfig']['NetworkMode'],'none')
         self.assertTrue(spec['HostConfig']['ReadonlyRootfs'])

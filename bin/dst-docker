@@ -11,6 +11,10 @@ task_https_override=${DST_HTTPS_OVERRIDE:-$task_https_state/https.compose.json}
 task_mirror_override=${DST_MIRROR_OVERRIDE:-$task_https_state/mirror.compose.json}
 task_host_override=$task_https_state/host.compose.json
 task_update_override=$task_https_state/update.compose.json
+# Total Atlas worker budget: 2.5% for the collector and 0.65% per
+# native map reader. Keep the remainder for serving the portal.
+DST_ATLAS_CPUS=$(python3 -c 'import os; print(f"{0.015 if os.cpu_count()==1 else (os.cpu_count() or 1)*0.025:.3f}")')
+export DST_ATLAS_CPUS
 compose() {
   if [ -f "$task_update_override" ]; then set -- -f "$task_update_override" "$@"; fi
   if [ -f "$task_host_override" ]; then set -- -f "$task_host_override" "$@"; fi

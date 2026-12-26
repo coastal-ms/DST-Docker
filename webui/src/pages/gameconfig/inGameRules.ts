@@ -46,7 +46,7 @@ export const inGameRules = {
     bOverrideFiefdomMapLimits: 'Override sub-fief map limits',
     FiefdomLimit: 'Maximum sub-fief amount',
     BuildingPieceLimitMultiplier: 'Building size limit',
-    BaseBackupToolTimeRestriction: 'Base backup window (hours)',
+    BaseBackupToolTimeRestriction: 'Base backup time restriction (hours)',
   },
   Preset: { DifficultyLevel: 'Difficulty preset' },
   Survival: {
@@ -72,7 +72,7 @@ export const descriptions: Record<string, string> = {
   LootRespawnSpeed: 'Higher values make chests take longer to refill. Lower values refill them sooner.',
   WaterExtractionRate: 'Controls water production in deathstills and windtraps. The game says higher is faster. The server template describes the reverse, so test a small change first.',
   bAllowDynamicBuildingDamage: 'Allows environmental damage to bases, including decay and sandstorms.',
-  BaseBackupToolTimeRestriction: 'The server defines this as the number of hours you can back up a sub-fief after building it or making a backup. It does not describe a wait between backups.',
+  BaseBackupToolTimeRestriction: 'Time restriction after building or placing a base. In Custom mode, Docker also converts a changed duration to seconds for this map at startup. The stock 16-hour value leaves the game default in place. Explicit seconds overrides apply globally.',
   'sandworm.dune.Enabled': 'A second switch for sandworms across all maps. Leave it clear if you only want to set the in-game rule.',
   'Hydration.SunExposureEnabled': 'Sun exposure drains water while this is on.',
   m_bIsDbWipeEnabled: 'Turning this on allows a season reset to erase world data.',

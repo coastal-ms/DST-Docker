@@ -70,6 +70,28 @@ describe('Map workspace capability gating', () => {
     expect(screen.queryByRole('heading', { name: 'Map' })).not.toBeInTheDocument()
   })
 
+  it('retains the loaded viewer across map tabs and while the workspace is inactive', async () => {
+    const user = userEvent.setup()
+    capabilityState.ids.add('map.observer')
+    vi.stubEnv('VITE_DST_EDITION', 'docker')
+    window.history.replaceState(null, '', '/map?view=live')
+    const view = render(<BrowserRouter><MapWorkspace /></BrowserRouter>)
+    const live = await screen.findByText('Live state fixture')
+
+    await user.click(screen.getByRole('link', { name: 'DD Atlas' }))
+    expect(await screen.findByText('Atlas fixture')).toBeVisible()
+    expect(live).toBeInTheDocument()
+    expect(live).not.toBeVisible()
+    await user.click(screen.getByRole('link', { name: 'Live state' }))
+    expect(await screen.findByText('Live state fixture')).toBe(live)
+    expect(live).toBeVisible()
+
+    view.rerender(<BrowserRouter><MapWorkspace active={false} /></BrowserRouter>)
+    expect(live).not.toBeVisible()
+    view.rerender(<BrowserRouter><MapWorkspace /></BrowserRouter>)
+    expect(live).toBeVisible()
+  })
+
   it('hides Live State and preserves bookmark state while redirecting to Atlas', async () => {
     window.history.replaceState(null, '', '/map?view=live&source=bookmark#field-detail')
 

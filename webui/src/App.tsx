@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Routes, Route, Navigate, useLocation } from './router'
 import WidgetMode from './pages/WidgetMode'
 import { AppShell } from './layout/AppShell'
@@ -16,6 +16,8 @@ import { GameplayAdminShell } from './components/platform/GameplayAdminShell'
 import type { GameplaySectionId } from './platform/gameplay'
 import { InstallationProvider, isSoloDestination, useSoloInstallation } from './hooks/useInstallationMode'
 import { SettingsApplyProgress } from './components/SettingsApplyProgress'
+
+const RetainedMap = lazy(() => import('./pages/workspaces/MapWorkspace'))
 
 const WORKSPACE_ROUTES = WORKSPACE_MANIFEST.map(workspace => ({
   ...workspace,
@@ -63,6 +65,13 @@ function InstalledApp() {
   const { pathname } = useLocation()
   const soloOnly = useSoloInstallation()
   const { canAccessOwnerSurfaces, canAccessSetup } = usePortalAccess()
+  const usesRetainedMap = import.meta.env.VITE_DST_EDITION === 'docker' && !soloOnly
+  const mapVisible = usesRetainedMap && pathname === '/map'
+  const [mapVisited, setMapVisited] = useState(false)
+
+  useEffect(() => {
+    if (mapVisible) setMapVisited(true)
+  }, [mapVisible])
 
   useEffect(() => {
     const inShell = !!(window as unknown as { chrome?: { webview?: unknown } }).chrome?.webview
@@ -80,8 +89,11 @@ function InstalledApp() {
   return (
     <StatusProvider>
       <ReconnectOverlay />
-      <AppShell>
-        <Routes>
+      {/* Keep the loaded Atlas iframe attached when the route switch changes pages. */}
+      <AppShell retainedMap={usesRetainedMap && (mapVisible || mapVisited) ? (
+        <LazyPage name="Map"><RetainedMap active={mapVisible} /></LazyPage>
+      ) : undefined}>
+        {!mapVisible && <Routes>
           {import.meta.env.VITE_DST_EDITION === 'docker' && <Route path="/solo" element={<Navigate to="/" replace />} />}
           {import.meta.env.VITE_DST_EDITION === 'docker' && <Route path="/sietches" element={<Navigate to="/map?view=lifecycle" replace />} />}
           {COMPATIBILITY_REDIRECTS.map(route => (
@@ -131,7 +143,7 @@ function InstalledApp() {
             path="*"
             element={<PageStub title="Not Found" icon="HelpCircle" description="No page at that path." phase="—" />}
           />
-        </Routes>
+        </Routes>}
       </AppShell>
     </StatusProvider>
   )

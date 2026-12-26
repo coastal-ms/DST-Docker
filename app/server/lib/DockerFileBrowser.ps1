@@ -43,11 +43,12 @@ function Invoke-DuneDockerWebInterface {
         Write-DuneError -Response $Response -Status 404 -Message "$label path not found."; return
     }
     $method = [string]$Request.HttpMethod
-    $action = if ($method -in @('GET','HEAD')) { 'files.endpoint' } else { 'files.write-access' }
     $suffix=$path.Substring($prefix.Length)
     if($Service -eq 'director'){
         $staticRead=$method -in @('GET','HEAD') -and ($suffix -eq '' -or $suffix -cmatch '^(?:Script|Stylesheet|Icons)/' -or $suffix -eq 'favicon.ico')
         $action=if($staticRead){'director.endpoint'}else{'director.write-access'}
+    } else {
+        $action = 'files.endpoint'
     }
     $reply = Invoke-DuneDockerManager -Request @{action=$action}
     if ($Service -eq 'file-browser' -and $reply.ok -and -not $reply.data.available -and $method -eq 'GET' -and $path -eq $prefix) {

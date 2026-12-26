@@ -1,4 +1,5 @@
 """Narrow saved-INI I/O service. No network, shell execution or Docker socket."""
+from decimal import Decimal, InvalidOperation
 import hashlib
 import base64
 import json
@@ -21,6 +22,79 @@ SOCKET=Path('/control/settings/settings.sock')
 
 
 class SettingsConflict(ValueError):pass
+
+
+WORLD_SECTION = '[/Script/DuneSandbox.UserServerCustomSettings]'
+MAP_HEADER = '; DST-MapOverrides-v1'
+PRESET = '; DST-WorldRules-v1='
+
+
+def world_lines(raw):
+    """Yield the original line and its case-insensitive World Rule key, if any."""
+    active = False
+    for line in raw.splitlines(keepends=True):
+        text = line.lstrip('\ufeff').strip()
+        if text.startswith('['):
+            active = text.lower() == WORLD_SECTION.lower()
+        match = re.match(r'([A-Za-z_][A-Za-z_0-9]*)\s*=', text) if active else None
+        yield line, match[1].lower() if match else None
+
+
+def assignments(raw):
+    return {key: line for line, key in world_lines(raw) if key}
+
+
+def is_override_file(raw):
+    # An unfinished review from an earlier preview still contains copied rules.
+    lines = raw.lstrip('\ufeff').splitlines()
+    return bool(lines and lines[0] == MAP_HEADER and not any(
+        line.startswith('; DST-Review-v1=') for line in lines))
+
+
+def map_delta(raw, baseline, existing=()):
+    """Compare a legacy copy to Global, or a map edit to its own previous view."""
+    previous = assignments(baseline)
+    def value(line):
+        text = line.split('=', 1)[1].split(';', 1)[0].strip()
+        if text.lower() in ('true', 'false'):
+            return text.lower()
+        if re.fullmatch(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?', text):
+            try:
+                return Decimal(text)
+            except InvalidOperation:
+                pass
+        return text
+
+    overrides = []
+    for key, line in assignments(raw).items():
+        # A missing assignment is an explicit clear. An existing assignment
+        # remains local even when Global temporarily takes the same value.
+        if key in existing or key not in previous or value(line) != value(previous[key]):
+            overrides.append(line.rstrip('\r\n'))
+    profile = next((line for line in raw.splitlines() if line.startswith(PRESET)), None)
+    if overrides and profile and (existing or profile not in baseline.splitlines()):
+        overrides.append(profile)
+    return '\n'.join([MAP_HEADER, WORLD_SECTION, *overrides, '']) if overrides else ''
+
+
+def merge_rules(defaults, delta):
+    if not delta:
+        return defaults
+    local = assignments(delta)
+    output = []
+    found = False
+    for line, key in world_lines(defaults):
+        if line.startswith(PRESET) or key in local:
+            continue
+        output.append(line)
+        if not found and line.lstrip('\ufeff').strip().lower() == WORLD_SECTION.lower():
+            found = True
+            output[-1] = line.rstrip('\r\n') + '\n'
+            output.extend(item.rstrip('\r\n')+'\n' for item in local.values())
+    if not found:
+        output.extend(['\n', WORLD_SECTION+'\n', *local.values()])
+    output.extend(line+'\n' for line in delta.splitlines() if line.startswith(PRESET))
+    return ''.join(output)
 
 
 class SavedSettings:
@@ -57,12 +131,39 @@ class SavedSettings:
         global_file=self.read(key)
         store=self.map_store(target)
         local=store.read(key) if (store.saved/'UserSettings').exists() else None
-        overridden=bool(local and local['fileExists'])
-        effective=local if overridden else global_file
+        exists=bool(local and local['fileExists'])
+        effective=local if exists else global_file
+        raw=effective['raw']
+        overridden=exists
+        delta=''
+        if exists and WORLD_SECTION.lower() in raw.lower():
+            delta=raw if is_override_file(raw) else map_delta(raw,global_file['raw'])
+            overridden=bool(delta)
+            raw=merge_rules(global_file['raw'],delta)
+        keys=list(assignments(delta))
         # Bind a draft to its source as well as its bytes: creating/removing an
         # identical override must invalidate a concurrent inherited draft too.
-        revision=hashlib.sha256(json.dumps([overridden,effective['fileExists'],effective['revision']],separators=(',',':')).encode()).hexdigest()
-        return {**effective,'revision':revision,'overridden':overridden,'target':target}
+        revision=hashlib.sha256(json.dumps([exists,effective['revision'],global_file['fileExists'],global_file['revision']]).encode()).hexdigest()
+        return {**effective,'raw':raw,'revision':revision,'overridden':overridden,'overrideKeys':keys,'target':target}
+
+    def migrate_maps(self, defaults):
+        root=self.root()/'.dst-map-settings'
+        if root.is_symlink():
+            raise ValueError('The map settings directory is unsupported.')
+        if not root.exists():
+            return
+        for path in root.iterdir():
+            if not re.fullmatch(r'[1-9][0-9]{0,5}',path.name):
+                continue
+            store=self.map_store(path.name)
+            if not (store.saved/'UserSettings').exists():
+                continue
+            local=store.read('server')
+            raw=local['raw']
+            if is_override_file(raw) or WORLD_SECTION.lower() not in raw.lower():
+                continue
+            delta=map_delta(raw,defaults)
+            store.write('server',delta,local['revision'],True,remove=not delta)
 
     def map_write(self,request):
         target=request.get('target');key=request.get('file')
@@ -77,7 +178,11 @@ class SavedSettings:
             def source_guard():
                 if self.map_read(target,key)['revision']!=before['revision']:
                     raise SettingsConflict('The selected map settings source changed before replacement. Refresh and retry.')
-            result=store.write(key,'' if inherit else request.get('raw'),local['revision'],local['fileExists'],remove=inherit,source_guard=source_guard)
+            raw='' if inherit else request.get('raw')
+            if isinstance(raw,str) and WORLD_SECTION.lower() in raw.lower():
+                raw=map_delta(raw,before['raw'],set(before['overrideKeys']))
+                inherit=not raw
+            result=store.write(key,raw,local['revision'],local['fileExists'],remove=inherit,source_guard=source_guard)
             return {**self.map_read(target,key),'backup':result['backup'],'changed':result['changed'],'restartRequired':True}
 
     def read(self,key):
@@ -109,6 +214,8 @@ class SavedSettings:
             if before['revision']!=revision or before['fileExists']!=expected_exists:raise SettingsConflict('The server INI changed. Refresh and retry; no settings were overwritten.')
             if before['fileExists'] and not remove and before['raw']==raw or not before['fileExists'] and remove:
                 return {**before,'changed':False,'backup':''}
+            if key=='server' and self.saved.parent.name!='.dst-map-settings':
+                self.migrate_maps(before['raw'])
             root=self.root();path=self.path(key)
             backup=self.backup_snapshot(key,before) if before['fileExists'] else ''
             data=raw.encode('utf-8');temporary=None
@@ -291,4 +398,10 @@ if __name__=='__main__':
     server=socketserver.UnixStreamServer(str(SOCKET),Handler)
     SOCKET.chmod(0o660)
     server.store=SavedSettings()
+    try:
+        server.store.migrate_maps(server.store.read('server')['raw'])
+    except (OSError, ValueError):
+        # A failed conversion leaves the original file in use. Global saves
+        # retry conversion before replacing the previous defaults.
+        print('Map override migration incomplete. Check saved INI files and backups.', flush=True)
     server.serve_forever()

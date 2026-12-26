@@ -118,13 +118,16 @@ function profileData(editor: CustomEditor | MapEditor) {
 function title(r: Control) { return menu.get(r.key)?.name ?? r.label }
 function isComplex(r: Control) { return !!r.field && (r.type === 'string' || r.key === 'm_CycleStartHour') }
 
-function Details({ r, rows, game, map, custom, jump, conflictingDraft }: {
+type PlayerFileLink = { onPlayerFile?: (file: 'Game.ini' | 'Engine.ini') => void }
+
+function Details({ r, onPlayerFile, rows, game, map, custom, jump, conflictingDraft }: PlayerFileLink & {
   conflictingDraft: boolean; r: Control; rows: Control[]; game: GameplayEditor; map?: MapEditor; custom: CustomEditor; jump: (r: Control) => void
 }) {
+  const file = r.field?.file === 'engine' ? 'Engine.ini' : 'Game.ini'
   const pairs = related.filter(g => g.keys.includes(r.key))
   const preset = r.key === 'DifficultyLevel'
   const backupMaps = r.key === BACKUP_MAPS_KEY
-  const source = r.value ? r.source : r.field ? 'No override' : map?.overridden ? 'No entry in map copy' : 'No custom override'
+  const source = r.value || (map && !r.field) ? r.source : r.field ? 'No override' : 'No custom override'
   const otherSet = pairs.some(g => g.keys.some(k => k !== r.key && rows.some(x => x.key === k && x.value)))
   const manual = r.type === 'float' || r.type === 'int'
   const seed = r.key === worldSeed
@@ -148,7 +151,7 @@ function Details({ r, rows, game, map, custom, jump, conflictingDraft }: {
       <span>{source}{!r.value && !isComplex(r) && r.base && !otherSet && !r.experimental && !preset && ' · Default ' + display(r,r.base)}{r.dirty ? ' · Edited' : ''}</span>
       {r.field?.unit && <span>{r.field.unit}</span>}
       {r.experimental && <span>Experimental</span>}
-      {r.field?.clientApply && <span>Player files too</span>}
+      {r.field?.clientApply && !onPlayerFile && <span>Player files too</span>}
     </div>
     {map && r.field && <p>Choose Global to change this rule for all maps.</p>}
     {map?.overridden && !r.field && custom.values[r.key] !== undefined && <p>Global rule · {display(r,custom.values[r.key])}</p>}
@@ -157,7 +160,7 @@ function Details({ r, rows, game, map, custom, jump, conflictingDraft }: {
     {!r.disabled && !preset && <div className="wr-actions">
       {r.dirty && <button type="button" onClick={() => r.field ? game.change(r.key,r.saved) : r.change(r.saved)}>Undo</button>}
       {r.base && <button type="button" onClick={() => r.change(r.base)}>{r.base.length > 18 ? 'Restore default' : 'Default · ' + display(r,r.base)}</button>}
-      {r.value && <button type="button" onClick={() => r.change('')}>Clear override</button>}
+      {r.value && (!map || r.field || r.source === 'Map override') && <button type="button" onClick={() => r.change('')}>{map && !r.field ? 'Use Global' : 'Clear override'}</button>}
     </div>}
     {pairs.map(g => <div className="wr-related" key={g.title}>
       <p>{g.hint}</p>
@@ -168,22 +171,23 @@ function Details({ r, rows, game, map, custom, jump, conflictingDraft }: {
         </button>
       })}
     </div>)}
-    <details><summary>File details</summary>
-      {seed && <p>{r.help}</p>}
-      {backupMaps && r.field && <fieldset disabled={r.disabled}>
-        <p>Advanced INI value</p>
-        {game.complex(r.field, true)}
-      </fieldset>}
-      <code>{r.file}<br />[{r.field?.section ?? '/Script/DuneSandbox.UserServerCustomSettings'}]<br />
-        {r.field?.structKey && r.field.structKey + ' → '}{r.key}</code>
-      {r.field?.consoleVar && <p>Also applied at startup.</p>}
-      {r.inverted && <p>The saved key reverses On and Off.</p>}
-    </details>
+    {onPlayerFile && (r.field?.clientApply ? <>
+      <div className="wr-actions">
+        <button type="button" onClick={() => onPlayerFile(file)}>Player Compatibility → {file}</button>
+      </div>
+      <p className="wr-fine">Only saved changes that differ from the default appear in player instructions.</p>
+    </> : <p className="wr-fine">Server only. No player INI entry needed.</p>)}
+    {r.field?.consoleVar && <p className="wr-fine">Also applied at startup.</p>}
+    {r.inverted && <p className="wr-fine">The saved key reverses On and Off.</p>}
+    {backupMaps && r.field && <details>
+      <summary>Advanced backup settings</summary>
+      <fieldset disabled={r.disabled}>{game.complex(r.field, true)}</fieldset>
+    </details>}
   </aside>
 }
 
 export type RuleView = { inGame: boolean; category: string; query: string; selected: string }
-export function GameplaySettings({ custom, game, map, view, world, onWorld }: { world?: boolean; onWorld?: (world: boolean) => void; view?: React.RefObject<RuleView | null>; custom: CustomEditor; game: GameplayEditor; map?: MapEditor }) {
+export function GameplaySettings({ custom, game, map, view, world, onWorld, onPlayerFile }: PlayerFileLink & { world?: boolean; onWorld?: (world: boolean) => void; view?: React.RefObject<RuleView | null>; custom: CustomEditor; game: GameplayEditor; map?: MapEditor }) {
   const rows = buildControls(custom,game,map)
   const preset = rows.find(r => r.key === 'DifficultyLevel')
   const editor = map ?? custom
@@ -275,12 +279,12 @@ export function GameplaySettings({ custom, game, map, view, world, onWorld }: { 
           const key = r.key
           const input = { ...r, label: title(r), disabled: r.disabled || (r === preset && (conflictingDraft || !!profileError || !profiles)) }
           return <div className="wr-item" key={key} data-active={focused} onFocus={() => select(key)} onClick={() => select(key)}>
-            <button type="button" className="wr-title" aria-pressed={focused}>{title(r)}{r.dirty && ' •'}{map && r.field && ' · Global'}</button>
+            <button type="button" className="wr-title" aria-pressed={focused}>{title(r)}{r.dirty && ' •'}{map && (r.field ? ' · Global' : r.source === 'Map override' && ' · Map override')}</button>
             {r === preset ? <select aria-label="Difficulty preset" value={r.value || 'Custom'} disabled={input.disabled}
               onChange={e => selectPreset(e.target.value)}>
               {Object.entries(presetNames).map(([value,name]) => <option key={value} value={value}>{name}</option>)}
             </select> : r.key === worldSeed ? <button type="button">{display(r,r.value || r.base)} ›</button> : isComplex(r) ? <button type="button">Details ›</button> : <Input row={input} />}
-            {focused && <Details conflictingDraft={conflictingDraft} r={{...r, disabled: input.disabled}} game={game} custom={custom} map={map} rows={rows} jump={other => jump(menu.has(other.key),group(other),other.key)} />}
+            {focused && <Details onPlayerFile={onPlayerFile} conflictingDraft={conflictingDraft} r={{...r, disabled: input.disabled}} game={game} custom={custom} map={map} rows={rows} jump={other => jump(menu.has(other.key),group(other),other.key)} />}
           </div>
         })}
       </div>

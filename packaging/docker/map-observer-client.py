@@ -7,7 +7,12 @@ import sys
 
 
 if __name__=='__main__':
-    request=json.load(sys.stdin)
+    if len(sys.argv)==1:
+        request=json.load(sys.stdin)
+    else:
+        options=dict(zip(sys.argv[1::2],sys.argv[2::2]))
+        request={'commandFile':options['-CommandFile'],'outputFile':options['-OutputFile'],
+                 'inputFile':options.get('-InputFile'),'timeout':options.get('-Timeout',25)}
     folder=Path(request['commandFile']).resolve().parent
     allowed=Path('/data/state/DuneServer/atlas/runtimes').resolve()
     if not folder.is_relative_to(allowed):raise ValueError('Observer source is outside the packaged runtime.')

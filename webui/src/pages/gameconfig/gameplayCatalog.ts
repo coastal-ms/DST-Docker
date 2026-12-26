@@ -63,7 +63,7 @@ export function buildControls(custom: CustomEditor, game: GameplayEditor, map?: 
       min: item.key === 'm_LandsraadCycleDurationInHoursDedicatedServer' ? 0 : 'min' in item ? item.min : undefined, max: 'max' in item ? item.max : undefined,
       value, saved: item.value, dirty, base: guide?.defaultValue ?? '', help: guide?.effect ?? '',
       file: 'UserServerCustomSettings.ini', disabled: (map ?? custom).busy || !item.editable,
-      source: !map ? 'Global rule' : map.overridden ? map.label + ' copy' : 'From Global',
+      source: !map ? 'Global rule' : (dirty ? !!value : 'mapOverride' in item && item.mapOverride) ? 'Map override' : 'From Global',
       change: next => (map ?? custom).change(item.key, next),
     })
   }
@@ -101,7 +101,7 @@ export const related = [
   { keys: ['bAllowSandstorms', 'Sandstorm.Enabled', 'm_bCoriolisAutoSpawnEnabled'], title: 'Storms', hint: 'Storm permission, the engine switch and the automatic Coriolis cycle cover different parts of weather.' },
   { keys: ['PVPMode', 'm_bShouldForceEnablePvpOnAllPartitions','m_bAreSecurityZonesEnabled'], title: 'Combat rules', hint: 'Force PvP affects every partition. Choosing Deep Desert partitions in Specialized controls turns that override off.' },
   { keys: ['bOverrideFiefdomMapLimits','FiefdomLimit','m_MaxNumLandclaimSegments'], title: 'Base limits', hint: 'Turn on the override to change how many consoles a player can own. Extensions control the size of each claim.' },
-  { keys: ['BaseBackupToolTimeRestriction','m_BaseBackupToolTimeRestrictionInSeconds','dw.OverrideBaseBackupToolTimeRestrictionInSeconds'], title: 'Backup window', hint: 'The custom rule uses hours. The game and engine controls use seconds.' },
+  { keys: ['BaseBackupToolTimeRestriction','m_BaseBackupToolTimeRestrictionInSeconds','dw.OverrideBaseBackupToolTimeRestrictionInSeconds'], title: 'Base backup time restriction', hint: 'The map rule uses hours. Global game and engine overrides use seconds.' },
   { keys: ['DST.PolarSink.ColdSurvivalEnabled','ColdBuildupRate'], title: 'Cold exposure', hint: 'Cold survival enables the mechanic. Buildup controls how quickly players get cold.' },
   { keys: ['bBuildingInfiniteStability','bEnableBuildingStability'], title: 'Building stability', hint: 'The custom key uses reversed logic. Both controls show whether stability checks are enabled.' },
   { keys: ['GlobalXpMultiplier','GatheringXp','CombatXp','MissionXp'], title: 'Experience', hint: 'Start with global XP for all activities. Use the individual controls to target a single activity.' },

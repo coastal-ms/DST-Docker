@@ -1299,6 +1299,9 @@ def prepare_map_observers(state,engine):
     for game in (state.get('worldPlan') or {}).get('games', []):
         if game['map'] == 'PolarCap_1':
             targets[game['partition']] = 'PolarCap_1'
+    # Resize existing readers before starting additional readers. A change
+    # in viewer count never creates a reader or changes the CPU pool.
+    active={}
     for partition, map_name in targets.items():
         component='game-'+str(partition);game=state.get('services',{}).get(component)
         if not game or not game.get('id'):continue
@@ -1309,12 +1312,17 @@ def prepare_map_observers(state,engine):
         if entry and (entry.get('gameId')!=game['id'] or previous.get('Image')!=image):
             engine.remove_map_observer(entry['id'],state['id'],partition)
             del entries[component];entry=None;save(state)
+        active[partition]=(component,game,observed,entry,map_name)
+    for partition,(_,_,_,entry,_) in active.items():
+        if entry:
+            engine.resize_map_observer(entry['id'],state['id'],partition,len(active))
+    for partition,(component,game,observed,entry,map_name) in active.items():
         if entry:
             helper=engine.assert_owned(entry['id'],state['id'],'map-observer-'+str(partition))
             if entry.get('gameStartedAt')!=observed['State']['StartedAt'] and helper['State']['Status']=='running':
                 engine.lifecycle(entry['id'],state['id'],'stop')
         else:
-            identifier=engine.create_map_observer(state['id'], partition, game['id'], control, map_name=map_name)
+            identifier=engine.create_map_observer(state['id'], partition, game['id'], control, map_name=map_name, readers=len(active))
             entry={'id':identifier,'gameId':game['id']};entries[component]=entry;save(state)
         engine.lifecycle(entry['id'],state['id'],'start')
         entry['gameStartedAt']=observed['State']['StartedAt'];save(state)
@@ -1366,8 +1374,18 @@ def control_map(state,engine,partition,running,force=False,automatic=False):
             heartbeat=next((row for row in public_state(state,engine)['services'] if row['component']==component),{})
             if heartbeat.get('players')!=0:raise ValueError('The map has players or its occupancy is unknown. Confirm the stop before retrying.')
         manual_floor()
-        if state.get('mapObservers',{}).get(component):engine.lifecycle(state['mapObservers'][component]['id'],state['id'],'stop')
+        reader=state.get('mapObservers',{}).get(component)
+        if reader:engine.lifecycle(reader['id'],state['id'],'stop')
         engine.lifecycle(entry['id'],state['id'],'stop')
+        if reader:
+            remaining=[]
+            for name,row in state['mapObservers'].items():
+                if name==component:continue
+                number=int(name.removeprefix('game-'))
+                if engine.assert_owned(row['id'],state['id'],'map-observer-'+str(number))['State']['Status']=='running':
+                    remaining.append((row['id'],number))
+            for identifier,number in remaining:
+                engine.resize_map_observer(identifier,state['id'],number,len(remaining))
     else:manual_floor()
     state.setdefault('mapTargets',{})[component]='running' if running else 'stopped';save(state)
     if not automatic:state.setdefault('manualPins',{})[component]=running;save(state)
@@ -2274,7 +2292,6 @@ def dispatch(request, engine=None, *, resume_running_only=False):
         if action == 'files.open':
             prepare_file_browser(state, engine)
             return file_browser.endpoint(state, engine)
-        if action == 'files.write-access': return file_browser.endpoint(state, engine)
         if action == 'director.settings.save': return director_settings.stage(state, engine, save, request)
         if action == 'director.yaml.save':
             template = installed_template(read_template(), state)['world']
@@ -2347,7 +2364,7 @@ def dispatch(request, engine=None, *, resume_running_only=False):
             if action.endswith('.write') and result.get('changed'):
                 state.setdefault('mapSettingsPending',{})[target]=time.time();save(state)
             local=state.get('mapSettingsPending',{}).get(target)
-            inherited=0 if result.get('overridden') else state.get('globalSettingsPending',{}).get(request.get('file'),0)
+            inherited=state.get('globalSettingsPending',{}).get(request.get('file'),0)
             pending=settings_pending(max(local or 0,inherited or 0),observed)
             if action.endswith('.write') and local and not settings_pending(local,observed):
                 state['mapSettingsPending'].pop(target,None);save(state)
@@ -2502,6 +2519,10 @@ def resume_requested_services(engine):
                     if state.get('mapTargets',{}).get(name,default)!='running':continue
                 required.append((name,row))
             if all(engine.assert_owned(row['id'],state['id'],name)['State']['Status']=='running' for name,row in required):
+                # During an upgrade, game processes can outlive the old
+                # observer image. Only replace the ephemeral readers.
+                if state.get('mapObservers'):
+                    prepare_map_observers(state,engine)
                 return False
         # Dispatch re-reads persisted state and enforces pending-change, resource,
         # migration and recovery guards instead of starting containers directly.

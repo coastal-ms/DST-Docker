@@ -20,6 +20,27 @@ class FakeEngine:
 
 
 class ManagerTests(unittest.TestCase):
+    def test_map_reader_pool_resizes_before_adding_each_map(self):
+        engine=Mock(spec=manager.Engine)
+        engine.inspect.return_value={'Mounts':[{'Destination':'/map-control','Type':'volume','Name':'control'}]}
+        engine.request.return_value={'Id':'image'}
+        engine.assert_owned.return_value={'Image':'image','State':{'Status':'running','StartedAt':'now'}}
+        actions=[]
+        def create(project,number,game,control,*,map_name,readers):
+            actions.append(('create',number,readers))
+            return 'reader-'+str(number)
+        engine.create_map_observer.side_effect=create
+        engine.resize_map_observer.side_effect=lambda identifier,project,n,count:actions.append(('resize',n,count))
+        state={'id':'project','services':{},'worldPlan':{'games':[{'partition':38,'map':'PolarCap_1'}]}}
+        with patch.object(manager,'save'),patch.object(manager,'public_state'),patch.dict(manager.os.environ,HOSTNAME='manager'):
+            for number in (1,8,38):
+                state['services']['game-'+str(number)]={'id':str(number)}
+                manager.prepare_map_observers(state,engine)
+        self.assertEqual(actions,[('create',1,1),('resize',1,2),('create',8,2),
+                                  ('resize',1,3),('resize',8,3),('create',38,3)])
+        engine.remove_map_observer.assert_not_called()
+        self.assertTrue(all(call.args[-1]=='start' for call in engine.lifecycle.call_args_list))
+
     def test_missing_report_recovery_and_update_message(self):
         state={'operation':{'action':'services.start','phase':'running'},
                'worldPlan':{'maps':[{'map':'Overmap','partitions':[2]}]}}
@@ -227,14 +248,15 @@ class ManagerTests(unittest.TestCase):
                     manager.dispatch({'action':action},FakeEngine())
             save.assert_not_called()
 
-    def test_file_browser_read_can_be_observed_but_open_and_writes_obey_operation_guards(self):
-        for guard in ({'operation':{'phase':'running'}},{'pendingResourceChange':{'map':'Survival_1'}},
+    def test_running_file_browser_remains_available_without_reprovisioning(self):
+        for guard in ({'operation':{'phase':'running','action':'services.restart'}},
+                      {'operation':{'phase':'running','action':'maps.restart'}},
+                      {'pendingResourceChange':{'map':'Survival_1'}},
                       {'restore':{'phase':'recovery-required'}}):
             state={'id':'a'*32,**guard}
             with patch.object(manager,'project_state',return_value=state),patch.object(manager.file_browser,'endpoint',return_value={'available':True,'port':29782}) as endpoint,patch.object(manager,'prepare_file_browser') as prepare:
                 self.assertEqual(manager.dispatch({'action':'files.endpoint'},FakeEngine())['port'],29782)
-                for action in ('files.open','files.write-access'):
-                    with self.assertRaises(ValueError):manager.dispatch({'action':action},FakeEngine())
+                with self.assertRaises(ValueError):manager.dispatch({'action':'files.open'},FakeEngine())
                 self.assertEqual(endpoint.call_count,1);prepare.assert_not_called()
 
     def test_open_prepares_only_the_file_helper_then_returns_verified_endpoint(self):

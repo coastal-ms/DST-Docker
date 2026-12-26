@@ -36,3 +36,16 @@ it('releases expanded wake lock and pauses only this portal polling until resume
  await act(async()=>{await vi.advanceTimersByTimeAsync(2000)})
  expect(mocks.request.mock.calls.length).toBeGreaterThan(before)
 })
+
+it('tells the mounted Atlas frame when its workspace is hidden and restored', () => {
+ const url="/api/v1/maps/atlas/view?embedded=1"
+ const view=render(<LocalAtlasPreview url={url} />)
+ const frame=screen.getByTitle('Own-server live atlas') as HTMLIFrameElement
+ const post=vi.spyOn(frame.contentWindow!, 'postMessage')
+ view.rerender(<LocalAtlasPreview url={url} visible={false} />)
+ expect(post).toHaveBeenCalledWith({type:'dst-atlas-visibility',visible:false},window.location.origin)
+ view.rerender(<LocalAtlasPreview url={url} />)
+ expect(post).toHaveBeenCalledWith({type:'dst-atlas-visibility',visible:true},window.location.origin)
+ expect(screen.getByTitle('Own-server live atlas')).toBe(frame)
+ post.mockRestore()
+})

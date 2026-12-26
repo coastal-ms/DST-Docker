@@ -103,9 +103,13 @@ function Get-DuneDockerMapSettings {
     if($Target -cne 'global' -and $File -ne 'server'){throw 'Per-map settings support only Custom Server Settings. Use Global for Game.ini and Engine.ini.'}
     $reply=Invoke-DuneDockerManager -Request @{action='map-settings.read';target=$Target;file=$File}
     if(-not $reply.ok){throw $reply.error}
+    $fields=@(Get-DuneDockerMapSettingFields -File $File -Raw ([string]$reply.data.raw))
+    foreach($field in $fields){
+        $field.mapOverride = $field.key -in @($reply.data['overrideKeys'])
+    }
     return @{targets=$targets;target=$Target;file=$File;revision=$reply.data.revision;raw=$reply.data.raw;
         overridden=$reply.data.overridden;pendingRestart=$reply.data.pendingRestart;adapterReady=$reply.data.adapterReady;running=$reply.data.running;
-        fields=@(Get-DuneDockerMapSettingFields -File $File -Raw ([string]$reply.data.raw))}
+        fields=$fields}
 }
 
 function Complete-DuneDockerLandclaimSettings {

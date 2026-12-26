@@ -8,6 +8,68 @@ sys.path.insert(0,str(ROOT))
 import atlas_gathering,atlas_process
 
 class SchedulingTests(unittest.TestCase):
+ def test_docker_hagga_recovers_while_desert_and_actor_scans_block(self):
+  with tempfile.TemporaryDirectory() as folder:
+   stage_server(ROOT,Path(folder))
+   with patch.dict(os.environ,{'DST_HOSTING_BACKEND':'docker','DST_ATLAS_APP_ROOT':folder,'DST_ATLAS_SNAPSHOT_ROOT':folder,'DST_ATLAS_PREFERENCES_ROOT':folder}):
+    spec=importlib.util.spec_from_file_location('atlas_live_fixture',Path(folder)/'server.py')
+    service=importlib.util.module_from_spec(spec);spec.loader.exec_module(service)
+    snap={'locations':[{'type':'EnemyCamp','players':[1]},{'type':'SmallShipwreckSite'}]}
+    frame={'snapshot':snap}
+    with patch.object(service,'state',frame):
+     self.assertEqual(service.live_response(frame,True)['snapshot']['locations'],[{'type':'SmallShipwreckSite'}])
+     self.assertEqual(json.loads(service.point_response({}))['savedLocations'],[{'type':'EnemyCamp'}])
+     self.assertEqual(len(snap['locations']),2)
+     frame['snapshot']={'locations':[]}
+     self.assertEqual(json.loads(service.point_response({}))['savedLocations'],[])
+    service.live_enabled=True;service.touch_viewer()
+    release=threading.Event();seen=threading.Event();workers=[]
+    class Reader:
+     def read(self,*args,**kw):raise ValueError('Worm territories changed')
+    service.worm_readers['HaggaBasin']=Reader()
+    service.state['haggaNative']={'systems':[]}
+    service.urgent_jobs.clear()
+    service.collect_worms_once('HaggaBasin')
+    self.assertIn('haggaNative',service.urgent_jobs)
+    try:
+     for name in ('native','actors','haggaNative'):
+      fn=seen.set if name=='haggaNative' else lambda:release.wait(3)
+      worker=threading.Thread(target=service.collection_worker,args=(name,fn));workers.append(worker);worker.start()
+     self.assertTrue(seen.wait(1))
+    finally:
+     service.stop.set();release.set()
+     with service.control:service.control.notify_all()
+     for worker in workers:worker.join(2)
+ def test_background_scan_requires_same_game_and_reuses_fresh_cache(self):
+  import atlas_runtime,datetime
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);frame={'pid':1,'startTime':'20','stormManagers':[{'routeId':'3'}]}
+   (root/'runtime-context.json').write_text(json.dumps(frame))
+   calls=[]
+   def scan(folder,name,timeout):
+    calls.append(name)
+    (root/'event-actor-cache.json').write_text(json.dumps(dict(frame,capturedAt=datetime.datetime.now(datetime.timezone.utc).isoformat())))
+    return True
+   self.assertTrue(atlas_runtime.refresh_actor_cache(root,frame,'event',scan))
+   self.assertFalse(atlas_runtime.refresh_actor_cache(root,frame,'event',scan))
+   self.assertFalse(atlas_runtime.refresh_actor_cache(root,dict(frame,startTime='21'),'event',scan))
+   self.assertEqual(calls,['find-event-actors.py'])
+ def test_live_resources_only_scan_visible_categories_across_viewers(self):
+  now=[0];q=atlas_gathering.Queue(clock=lambda:now[0])
+  self.assertIsNone(q.next(selected_only=True))
+  a={'region':'DeepDesert','layers':['poi:resource:TitaniumOre']}
+  b={'region':'HaggaBasin','layers':['poi:resource:StravidiumOre']}
+  q.update_many([a,a,b])
+  scanned=set()
+  for _ in range(2):
+   key=q.next(selected_only=True);scanned.add(key);q.finish(key)
+  self.assertEqual(scanned,{('DeepDesert','TitaniumOre'),('HaggaBasin','StravidiumOre')})
+  self.assertIsNone(q.next(selected_only=True))
+  q.update_many([]);now[0]=901
+  self.assertIsNone(q.next(selected_only=True))
+  q.update_many([a])
+  self.assertEqual(q.next(selected_only=True),('DeepDesert','TitaniumOre'))
+
  def test_pickups_and_brittlebush_are_not_collected_even_from_old_preferences(self):
   for name in ('BP_Titanium_Pickup_C','BP_Stravidium_Pickup_C','BP_BurroBush_C','BP_ScrapMetal_Pickup_C','BP_ImpureFuel_Pickup_C','BP_SietchStone_C'):
    self.assertIsNone(atlas_gathering.classify(name),name)

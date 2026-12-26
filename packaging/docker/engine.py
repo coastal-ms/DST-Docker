@@ -14,6 +14,12 @@ from urllib.parse import quote
 from pathlib import Path
 
 
+def atlas_reader_quota(readers=3):
+    # Divide 1.95% of host capacity among running readers. Docker
+    # requires at least 1ms per 100ms CPU period on a single-core host.
+    return max(10_000_000, (os.cpu_count() or 1) * 19_500_000 // max(1,readers))
+
+
 class EngineError(RuntimeError): pass
 
 
@@ -247,7 +253,16 @@ class Engine:
         # Only this ephemeral observer is removed; no game or persistent volume.
         self.request('DELETE','/containers/'+identifier,expected=(204,))
 
-    def create_map_observer(self,project,partition,game,control_volume,map_name=None):
+    def resize_map_observer(self,identifier,project,partition,readers):
+        component='map-observer-'+str(partition)
+        observed=self.assert_owned(identifier,project,component)
+        quota=atlas_reader_quota(readers)
+        if observed['HostConfig'].get('NanoCpus')!=quota:
+            self.request('POST','/containers/'+observed['Id']+'/update',{'NanoCpus':quota})
+            if self.assert_owned(identifier,project,component)['HostConfig'].get('NanoCpus')!=quota:
+                raise EngineError('Could not verify the map reader CPU limit.')
+
+    def create_map_observer(self,project,partition,game,control_volume,map_name=None,readers=3):
         polar = map_name == 'PolarCap_1'
         if (not re.fullmatch(r'[a-f0-9]{32}', project) or type(partition) is not int or partition < 1
                 or (not polar and (map_name is not None or partition not in {1, 8}))):
@@ -273,7 +288,7 @@ class Engine:
             'HostConfig':{'NetworkMode':'none','PidMode':'container:'+game,'ReadonlyRootfs':True,'Init':True,
                 'CapDrop':['ALL'],'CapAdd':['SYS_PTRACE','DAC_READ_SEARCH'],'GroupAdd':['10001'],
                 'SecurityOpt':['no-new-privileges:true'],'Memory':256*1024**2,'MemorySwap':256*1024**2,
-                'NanoCpus':500_000_000,'PidsLimit':48,
+                'NanoCpus':atlas_reader_quota(readers),'PidsLimit':48,
                 'Tmpfs':{'/tmp':'rw,nosuid,size=96m','/var/lib/dst-atlas':'rw,exec,nosuid,size=8m,mode=755'},
                 'Mounts':[{'Type':'volume','Source':control_volume,'Target':'/control'}],
                 'RestartPolicy':{'Name':'no'},'LogConfig':{'Type':'json-file','Config':{'max-size':'2m','max-file':'2'}}}})['Id']
@@ -850,9 +865,7 @@ class Engine:
         if (action == 'start' and re.fullmatch(r'game-[1-9][0-9]*', component)
                 and observed['State']['Status'] in ('created', 'exited')
                 and config.get('Entrypoint') == ['/dst-game.sh']
-                and 'DST_MAP_SETTINGS_VERSION=1' in (config.get('Env') or [])
-                and ('DST_CLOCK_VERSION=1' not in (config.get('Env') or [])
-                     or config['Labels'].get('io.dst.map', '').startswith('PolarCap_'))):
+                and 'DST_MAP_SETTINGS_VERSION=1' in (config.get('Env') or [])):
             root = Path('/opt/dst-manager')
             files = {'dst-game.sh': {'data': (root / 'native-game.sh').read_bytes(), 'mode': 0o555}}
             self.upload_component_files(identifier, project, component, files)

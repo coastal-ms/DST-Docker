@@ -63,7 +63,7 @@ export const RETAIL_SETTING_GUIDANCE: Record<string, RetailSettingGuidance> = {
   FiefdomLimit: { defaultValue: '3', effect: 'Maximum number of Sub-Fief consoles. Enable Override Per-Map Sub-Fief Limits to replace the game’s built-in map limits. Landclaim extensions use separate Game.ini settings.' },
   BuildingPieceLimitMultiplier: { defaultValue: '1.000000', effect: 'Higher values allow more building pieces; lower values allow fewer.' },
   bBuildingInfiniteStability: { defaultValue: 'False', effect: 'Enabled enforces building stability limits; disabled gives buildings infinite stability.' },
-  BaseBackupToolTimeRestriction: { defaultValue: '16.000000', effect: 'Window in hours after a base was built or last backed up during which its sub-fief console can still be backed up. Higher values allow a longer window. This is not a cooldown between backups.' },
+  BaseBackupToolTimeRestriction: { defaultValue: '16.000000', effect: 'Time restriction in hours after building or placing a base. Check Additional Rules for explicit cooldown overrides in seconds.' },
   m_LandsraadCycleDurationInHoursDedicatedServer: { defaultValue: '168.000000', effect: 'Length of a multiplayer Landsraad cycle in hours. 168 hours is one week.' },
   LandsraadContributionMultiplier: { defaultValue: '1.000000', effect: 'Higher values increase Landsraad contribution gains; lower values reduce them.' },
   LandsraadSpecializationXpMultiplier: { defaultValue: '1.000000', effect: 'Higher values increase Landsraad specialization XP; lower values reduce it.' },

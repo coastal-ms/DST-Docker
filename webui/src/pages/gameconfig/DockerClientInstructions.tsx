@@ -72,7 +72,7 @@ export function buildDockerClientInstructions(entries: Entry[], timerBlock = '')
   ].join('\n')
 }
 
-export function DockerClientInstructions({ entries, ready }: { entries: Entry[]; ready: boolean }) {
+export function DockerClientInstructions({ entries, ready, initialFile }: { entries: Entry[]; ready: boolean; initialFile?: 'Game.ini' | 'Engine.ini' }) {
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     const refresh = () => setRevision(value => value + 1)
@@ -117,7 +117,7 @@ export function DockerClientInstructions({ entries, ready }: { entries: Entry[];
       panel:!ready || loadingTimer || timerError ? <p>{timerError || 'Waiting for saved server settings…'}</p> :
         <PlayerFile name={name} text={playerBlock(file, entries, timerBlock)} /> }
   })
-  return <SettingsTools label="Player compatibility instructions" items={[
+  return <SettingsTools key={initialFile} initialTool={initialFile} label="Player compatibility instructions" items={[
     {name:'Share instructions', icon:'Copy', hint:'Each player updates their own files. Close Dune and back up both files first. Instructions use saved settings.', panel:share},
     ...files,
   ]}/>

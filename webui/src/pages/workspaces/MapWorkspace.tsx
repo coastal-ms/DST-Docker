@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { DataState, FreshnessBadge } from '../../components/platform/DataState'
 import { WorkspaceLayout, type WorkspaceTab } from '../../components/platform/WorkspaceLayout'
 import { usePlatformCapabilities } from '../../hooks/usePlatformCapabilities'
@@ -31,12 +31,18 @@ function currentView(search: string): MapView {
   return view === 'live' || view === 'lifecycle' || view === 'atlas' ? view : import.meta.env.VITE_DST_EDITION === 'docker' ? 'lifecycle' : 'atlas'
 }
 
-export default function MapWorkspace() {
+export default function MapWorkspace({ active = true }: { active?: boolean }) {
   const search = useSearch()
-  const requestedView = currentView(search)
+  const requestedView = active ? currentView(search) : 'atlas'
   const { data, loading, error, refresh, hasCapability } = usePlatformCapabilities()
   const capabilityResponseReceived = data !== null
   const liveCacheAvailable = hasCapability('map.live-cache') || (import.meta.env.VITE_DST_EDITION === 'docker' && hasCapability('map.observer'))
+  const liveVisible = active && requestedView === 'live' && liveCacheAvailable
+  const [liveVisited, setLiveVisited] = useState(liveVisible)
+  useEffect(() => {
+    if (liveVisible) setLiveVisited(true)
+    if (capabilityResponseReceived && !liveCacheAvailable) setLiveVisited(false)
+  }, [liveVisible, capabilityResponseReceived, liveCacheAvailable])
   const mapTabs = liveCacheAvailable
     ? [STATIC_TABS[0], LIVE_TAB, STATIC_TABS[1]]
     : STATIC_TABS
@@ -100,22 +106,17 @@ export default function MapWorkspace() {
           : undefined
       }
     >
-      <Suspense
-        fallback={view === 'live'
-          ? (
-              <div className="flex min-w-0 flex-col gap-4">
-                <LiveMapPreviewDisclosure />
-                <DataState state="loading" title="Loading live map state…" />
-              </div>
-            )
-          : <DataState state="loading" title={`Loading ${view === 'atlas' ? 'DD Atlas' : view === 'settings' ? 'map settings' : 'map lifecycle'}…`} />}
-      >
-        {view === 'atlas'
-          ? <Atlas embedded />
-          : view === 'live'
-            ? <LiveState />
-            : view === 'settings' ? <Settings /> : <Lifecycle embedded />}
-      </Suspense>
+      {(liveVisible || (liveVisited && liveCacheAvailable)) && <div hidden={!liveVisible}>
+        <Suspense fallback={<div className="flex min-w-0 flex-col gap-4">
+          <LiveMapPreviewDisclosure />
+          <DataState state="loading" title="Loading live map state…" />
+        </div>}>
+          <LiveState visible={liveVisible} />
+        </Suspense>
+      </div>}
+      {active && view !== 'live' && <Suspense fallback={<DataState state="loading" title={`Loading ${view === 'atlas' ? 'DD Atlas' : view === 'settings' ? 'map settings' : 'map lifecycle'}…`} />}>
+        {view === 'atlas' ? <Atlas embedded /> : view === 'settings' ? <Settings /> : <Lifecycle embedded />}
+      </Suspense>}
     </WorkspaceLayout>
   )
 }

@@ -47,6 +47,7 @@ export function ServerSettings({ initialSection = 'official' }: { initialSection
   const [stopRequested, setStopRequested] = useState(false)
   const [localStopError, setStopError] = useState<string | null>(null)
   const [localStopMessage, setStopMessage] = useState<string | null>(null)
+  const [playerFile, setPlayerFile] = useState<'Game.ini' | 'Engine.ini'>()
   const [section, setSection] = useState<ServerSettingsSection>(() => requestedSection && ['official', 'advanced', 'client', 'tools', 'maintenance', ...(docker ? ['maps', 'additional'] : [])].includes(requestedSection) ? requestedSection as ServerSettingsSection : docker && initialSection === 'official' ? 'maps' : initialSection)
   const rules = section === 'maps' || section === 'additional'
   const ruleView = useRef<RuleView | null>(null)
@@ -72,6 +73,7 @@ export function ServerSettings({ initialSection = 'official' }: { initialSection
     }
   }, [requestedSection, docker, applying, reviewOpen, mapDraftDirty])
   const chooseSection = (next: typeof section) => {
+    setPlayerFile(undefined)
     if (next !== 'maps' && next !== 'additional' && !mapDraftDirty) setMapTarget('global')
     setSection(next)
     const location = new URL(window.location.href)
@@ -471,7 +473,7 @@ export function ServerSettings({ initialSection = 'official' }: { initialSection
         vmRunning={vmRunning} showFile={!docker && section === 'official'}
         statusRefreshKey={settingsRefreshKey}
         onActionStateChange={handleSettingsActionStateChange}
-      >{custom => <GameConfig embedded showFile={['client', 'advanced', 'tools'].includes(section)}
+      >{custom => <GameConfig embedded playerFile={playerFile} showFile={['client', 'advanced', 'tools'].includes(section)}
           section={section === 'client' ? 'client' : section === 'tools' ? 'tools' : 'advanced'}>
         {game => docker && <>
         <div hidden={section !== 'client'}>{game.panels?.players}</div>
@@ -482,7 +484,7 @@ export function ServerSettings({ initialSection = 'official' }: { initialSection
           {name:'Time of day', icon:'Sun', hint:'Hagga Basin and Deep Desert can follow Global or use separate clocks.', panel:game.panels?.time},
         ]}/></div>
         <div hidden={section !== 'official' && section !== 'advanced'}><SettingsTools label="File Tools" items={[
-          {name:'Custom defaults', icon:'RotateCcw', hint:'UserServerCustomSettings.ini supplies global rules to maps without their own copy. Draft the defaults, review World Rules and Additional Rules, then save.', panel:<div className="flex flex-wrap gap-2">
+          {name:'Custom defaults', icon:'RotateCcw', hint:'UserServerCustomSettings.ini supplies Global defaults for each rule a map inherits. Draft the defaults, review World Rules and Additional Rules, then save.', panel:<div className="flex flex-wrap gap-2">
             <button type="button" className="btn-secondary" disabled={custom.busy || !!custom.dirty.length} onClick={custom.defaults}>Draft global defaults</button>
             <button type="button" className="btn-secondary" disabled={custom.busy || !!custom.dirty.length} onClick={custom.refresh}>Refresh custom file</button>
             {!!custom.dirty.length && <button type="button" className="btn-secondary" onClick={custom.discard}>Discard custom edits</button>}
@@ -498,7 +500,7 @@ export function ServerSettings({ initialSection = 'official' }: { initialSection
         ]}/></div>
         {rules && <PerMapSettings actions={mapActions} onDirtyChange={setMapDraftDirty}
           initialTarget={mapTarget} onTargetChange={setMapTarget} scopeLocked={summary.changes.length > 0}>
-          {map => <GameplaySettings world={section === 'maps'} onWorld={world => chooseSection(world ? 'maps' : 'additional')} view={ruleView} custom={custom} game={game} map={map} />}
+          {map => <GameplaySettings onPlayerFile={file => { chooseSection('client'); setPlayerFile(file) }} world={section === 'maps'} onWorld={world => chooseSection(world ? 'maps' : 'additional')} view={ruleView} custom={custom} game={game} map={map} />}
         </PerMapSettings>}
         </>}
       </GameConfig>}</OfficialRetailServerSettingsCard>

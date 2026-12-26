@@ -47,9 +47,12 @@ class ClockTests(unittest.TestCase):
                 {'dst-game.sh':{'data':b'new launcher','mode':0o555}})
             observed['State']['Status'] = 'running'
             engine.lifecycle('polar', 'world', 'start')
+            engine.upload_component_files.assert_called_once()
             observed['State']['Status'] = 'exited'
             observed['Config']['Env'].append('DST_CLOCK_VERSION=1')
-            engine.lifecycle('polar', 'world', 'start')
+            observed['Config']['Labels']['io.dst.map'] = 'DeepDesert_1'
+            engine.upload_component_files.reset_mock()
+            engine.lifecycle('desert', 'world', 'start')
             engine.upload_component_files.assert_called_once()
 
     def test_polar_launcher_upgrade_and_rejected_clock(self):

@@ -29,11 +29,12 @@ def service(root, settings):
     return value
 
 
-def action(value, path):
+def action(value, path, payload=None, timing="local"):
+    raw=json.dumps(payload or {}).encode()
     statuses = []
     request = types.SimpleNamespace(path=path+'?key='+value.KEY, server=types.SimpleNamespace(server_port=1234),
-        headers={'Host':'127.0.0.1:1234','Content-Type':'application/json','Content-Length':'2'},
-        rfile=io.BytesIO(b'{}'), wfile=io.BytesIO(), send_error=lambda code,*args: statuses.append(code),
+        headers={'Host':'127.0.0.1:1234','Content-Type':'application/json','Content-Length':str(len(raw)),'X-DST-Atlas-Timing':timing},
+        rfile=io.BytesIO(raw), wfile=io.BytesIO(), send_error=lambda code,*args: statuses.append(code),
         send_response=lambda code: statuses.append(code), send_header=lambda *args: None, end_headers=lambda: None)
     with patch.object(value.atlas_process, 'reset'), patch.object(value.atlas_process, 'cancel'), patch.object(value, 'capture_static_files'):
         value.Handler.do_POST(request)
@@ -74,6 +75,7 @@ class LiveIntentTests(unittest.TestCase):
                 self.assertTrue(first.wait(2))
                 with value.control:value.viewers.release('fixture')
                 value.touch_viewer('fixture',{'region':'HaggaBasin','layers':['worms']})
+                self.assertFalse(resumed.wait(.25), 'Rapid reconnect bypassed the live polling interval')
                 self.assertTrue(resumed.wait(2),'Re-entry waited for the prior 60-second period')
             finally:
                 value.stop.set()
@@ -151,6 +153,23 @@ class LiveIntentTests(unittest.TestCase):
             self.assertEqual(atlas_preferences.load(folder),prefs)
             atlas_preferences.save(folder,{**prefs,'region':'DeepDesert'})
             self.assertFalse(atlas_live.load(folder))
+
+    def test_disabled_maps_survive_restart_and_reject_viewer_wakeups(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); settings=root/'shared-settings'
+            first=service(root/'first',settings)
+            self.assertEqual(action(first,'/live/stop',{'mapsDisabled': True},'remote'),403)
+            self.assertTrue(first.live_enabled)
+            self.assertEqual(action(first,'/live/stop',{'mapsDisabled': True}),200)
+            second=service(root/'second',settings)
+            second.touch_viewer()
+            self.assertFalse(second.viewers.active())
+            self.assertFalse(second.live_enabled)
+            self.assertEqual(action(second,'/live/start'),403)
+            self.assertEqual(action(second,'/refresh'),403)
+            self.assertEqual(action(second,'/live/start',{'mapsDisabled': False},'remote'),403)
+            self.assertEqual(action(second,'/live/start',{'mapsDisabled': False}),200)
+            self.assertTrue(service(root/'third',settings).live_enabled)
 
     def test_start_and_stop_survive_process_and_installer_bundle_changes(self):
         with tempfile.TemporaryDirectory() as folder:

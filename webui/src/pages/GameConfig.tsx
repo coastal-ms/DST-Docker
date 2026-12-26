@@ -477,7 +477,7 @@ export type GameplayEditor = {
   complex: (field: GameConfigField, compact?: boolean) => React.ReactNode
 }
 
-export function GameConfig({ children, showFile = true, mode = 'standard', embedded = false, section = 'advanced' }: { children?: (editor: GameplayEditor) => React.ReactNode; showFile?: boolean; mode?: 'standard' | 'experimental'; embedded?: boolean; section?: 'advanced' | 'client' | 'tools' } = {}) {
+export function GameConfig({ children, playerFile, showFile = true, mode = 'standard', embedded = false, section = 'advanced' }: { playerFile?: 'Game.ini' | 'Engine.ini'; children?: (editor: GameplayEditor) => React.ReactNode; showFile?: boolean; mode?: 'standard' | 'experimental'; embedded?: boolean; section?: 'advanced' | 'client' | 'tools' } = {}) {
   const dockerEdition = import.meta.env.VITE_DST_EDITION === 'docker'
   const restartSettingsAction = dockerEdition ? 'Restart Battlegroup on the Commands page' : 'Apply server settings in the bar at the bottom of this page'
   const contextual = useCommandDeck()
@@ -1356,7 +1356,7 @@ export function GameConfig({ children, showFile = true, mode = 'standard', embed
       {children?.({
         panels: dockerEdition ? {
           name: <ServerNameCard vmRunning={vmRunning} currentName={(status?.serverName ?? '').trim()} onRenamed={() => void forceRefresh()} />,
-          players: <DockerClientInstructions entries={dockerClientEntries} ready={loadState === 'ready' && cfg !== null} />,
+          players: <DockerClientInstructions initialFile={playerFile} entries={dockerClientEntries} ready={loadState === 'ready' && cfg !== null} />,
           pvp: <DeepDesertPvpCard vmRunning={vmRunning} />,
           timer: <LandclaimTimerCard vmRunning={vmRunning} />,
           protection: <BaseBackupGuardPanel vmRunning={vmRunning} />,
@@ -1608,7 +1608,7 @@ export function GameConfig({ children, showFile = true, mode = 'standard', embed
       </div>
 
       <div hidden={embedded && section !== 'client'}>
-      {dockerEdition && <DockerClientInstructions entries={dockerClientEntries} ready={loadState === 'ready' && cfg !== null} />}
+      {dockerEdition && <DockerClientInstructions initialFile={playerFile} entries={dockerClientEntries} ready={loadState === 'ready' && cfg !== null} />}
       {!dockerEdition && !localViewer && <p className="card p-4 text-sm text-text-muted">Player compatibility applies to each player’s own PC. Open DST locally to review that PC’s files. Applying server settings does not change player files.</p>}
       {!dockerEdition && localViewer && (
         <>

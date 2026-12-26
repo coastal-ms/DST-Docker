@@ -37,3 +37,22 @@ describe('persisted and native spice fields', () => {
   expect(fields(f.native, f.snapshot, 'DeepDesert', now)).toEqual([])
  })
 })
+
+it('uses only current saved fields from the same running map during a long scan', () => {
+ const source = html.slice(html.indexOf('function savedResourceGeometry('), html.indexOf('function activeResourceFields('))
+ const usable = new Function(source + ';return savedResourceGeometry')()
+ const {native, snapshot} = fixture()
+ const feed = {pid: 14, startTime: '20'}
+ const stale = {...native, ...feed, capturedAt: new Date(now - 360000).toISOString()}
+ const group = native.systems[0].groups[0]
+ group.configName = 'DA_FieldType_Spice_Small'
+ const data = {...stale, systems: [{groups: [{...group, active: group.referenceFields, referenceFields: []}]}]}
+ snapshot.spice[0].map = 'HaggaBasin'
+ expect(usable(data, feed, snapshot, now)).toBe(true)
+ expect(usable(data, {...feed, startTime: '21'}, snapshot, now)).toBe(false)
+ expect(usable(data, feed, snapshot, now + 180000)).toBe(false)
+ expect(fields(data, snapshot, 'HaggaBasin', now, true)).toMatchObject([{resourceSource: 'saved', remainingValue: null}])
+ expect(fields(data, snapshot, 'DeepDesert', now, true)).toEqual([])
+ snapshot.spice[0].value_remaining = 0
+ expect(fields(data, snapshot, 'HaggaBasin', now, true)).toEqual([])
+})
