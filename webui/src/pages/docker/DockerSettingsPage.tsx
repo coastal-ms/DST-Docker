@@ -1,3 +1,4 @@
+import { AtlasAvailability } from './AtlasAvailability'
 import { PageHeader } from '../../components/PageHeader'
 import { AppearanceCard } from '../settings/AppearanceCard'
 import { UsageCountCard } from '../settings/UsageCountCard'
@@ -20,6 +21,7 @@ export default function DockerSettingsPage() {
       {canAccessOwnerSurfaces && <DockerProductUpdateCard />}
       {canAccessOwnerSurfaces && <DockerNetworkCard />}
       <DockerResourcesCard />
+      <AtlasAvailability />
       {canAccessOwnerSurfaces && <WslMemoryCard />}
       <MemoryBalancingControl />
       {canAccessOwnerSurfaces && <DockerHttpsCard />}

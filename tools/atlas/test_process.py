@@ -18,6 +18,21 @@ import atlas_process as observer
 
 
 class ProcessTests(unittest.TestCase):
+    @unittest.skipUnless(os.name=='posix','Linux observer transport')
+    def test_docker_discovery_deadlines_leave_fast_reads_unchanged(self):
+        args=['pwsh','-NoProfile','-File','remote.ps1','-CommandFile','cmd','-OutputFile','out','-InputFile']
+        with patch.dict(os.environ,{'DST_HOSTING_BACKEND':'docker'}),patch.object(observer,'_run') as run:
+            for name in ('discovery-scan.b64','vehicle-discovery-input.b64','poi-discovery-input.b64'):
+                observer.run(args+[name], timeout=35)
+                self.assertEqual(run.call_args.args[0][-2:], ['-Timeout','180'])
+                self.assertEqual(run.call_args.kwargs['timeout'],190)
+            observer.run(args+['read-memory-1-input.b64'],timeout=35)
+            self.assertEqual(run.call_args.kwargs['timeout'],35)
+            self.assertNotIn('-Timeout',run.call_args.args[0])
+            for script in ('discover-runtime.py','find-event-actors.py','find-live-vehicles.py'):
+                observer.run([sys.executable,script],timeout=35)
+                self.assertGreater(run.call_args.kwargs['timeout'],190)
+
     def setUp(self):
         observer.reset()
 

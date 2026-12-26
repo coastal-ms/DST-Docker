@@ -1,21 +1,27 @@
 function Get-DuneDockerAtlasSession {
-    $start=[Diagnostics.ProcessStartInfo]::new()
-    $start.FileName='python3'
-    [void]$start.ArgumentList.Add('/opt/dst/packaging/docker/atlas-service.py')
-    [void]$start.ArgumentList.Add([string]$PID)
-    $start.UseShellExecute=$false
-    $start.RedirectStandardOutput=$true
-    $start.RedirectStandardError=$true
-    $process=[Diagnostics.Process]::new();$process.StartInfo=$start
+    # This file is published atomically by the CPU-limited Atlas service.
+    # Never return the private loopback URL or session key to the browser.
+    $root='/data/state/DuneServer/atlas'
     try {
-        [void]$process.Start()
-        $output=$process.StandardOutput.ReadToEndAsync()
-        $errorOutput=$process.StandardError.ReadToEndAsync()
-        if(-not $process.WaitForExit(12000)){ $process.Kill($true); throw 'Map service startup timed out.' }
-        if($process.ExitCode -ne 0){ throw 'Map service startup failed.' }
-        $record=$output.GetAwaiter().GetResult() | ConvertFrom-Json
+        $endpoint="$root/docker-ready.json"
+        $preference="$root/settings/live-v1.json"
+        $stamp=[IO.File]::GetLastWriteTimeUtc($endpoint).Ticks
+        $saved=[IO.File]::GetLastWriteTimeUtc($preference).Ticks
+        $cache=Get-Variable -Name DuneAtlasSessionCache -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if ($cache -and $cache.stamp -eq $stamp -and $cache.saved -eq $saved) { return $cache.session }
+        $record=[IO.File]::ReadAllText($endpoint) | ConvertFrom-Json -ErrorAction Stop
         $url=ConvertTo-DuneAtlasSessionUrl $record.url
-        if(-not $url){return @{available=$false;reasonCode='startup-pending'}}
-        return @{available=$true;url=$url;mode='snapshot';hosting='docker'}
-    } finally {$process.Dispose()}
+        if ($url) {
+            $disabled=$false
+            if ([IO.File]::Exists($preference)) {
+                try {
+                    $disabled=([IO.File]::ReadAllText($preference) | ConvertFrom-Json -AsHashtable -ErrorAction Stop)['mapsDisabled'] -eq $true
+                } catch { $disabled=$false }
+            }
+            $session=@{available=$true;url=$url;mode='snapshot';hosting='docker';mapsDisabled=$disabled}
+            $script:DuneAtlasSessionCache=@{stamp=$stamp;saved=$saved;session=$session}
+            return $session
+        }
+    } catch { }
+    return @{available=$false;reasonCode='startup-pending'}
 }

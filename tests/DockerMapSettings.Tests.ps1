@@ -31,6 +31,13 @@ Describe 'Per-map settings use the selected scope and established writers' {
             return @{ok=$true;data=@{raw=$script:raw;revision=$script:revision;overridden=$true;pendingRestart=$true;adapterReady=$true}}
         }
     }
+    It 'sends only the selected key when clearing an override' {
+        $result=Save-DuneDockerMapSettings @{target='8';file='server';revision=$script:revision;updates=@{GatheringAmount=''};inherit=$false}
+        $write=$script:requests | Where-Object action -eq 'map-settings.write'
+        $write.raw | Should -Not -Match 'GatheringAmount='
+        $write.raw | Should -Match 'FutureKey=42'
+        $write.inherit | Should -BeFalse
+    }
     It 'saves multiplayer cycle hours and respects explicit presets for the selected map' {
         $previous = $env:DST_HOSTING_BACKEND
         try {

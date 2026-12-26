@@ -11,6 +11,16 @@ from unittest.mock import patch,Mock
 import host_session as host
 
 class HostSessionTests(unittest.TestCase):
+    def test_legacy_desktop_compose_keeps_installer_atlas_budget(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(host, 'WSL', __file__), \
+                patch.dict(host.os.environ, {'WSL_DISTRO_NAME':'Ubuntu'}):
+            for count,expected in [(1,'0.015'),(16,'0.400'),(32,'0.800')]:
+                with patch.object(host.os, 'cpu_count', return_value=count):
+                    _,_,override=host.prepare_binding(directory)
+                    services=json.loads(override.read_text())['services']
+                    self.assertEqual(services['atlas'], {'cpus':'${DST_ATLAS_CPUS:-'+expected+'}'})
+                    self.assertEqual(services['dst']['environment']['DST_HOST_PLATFORM'], 'wsl')
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name);(self.root/'host-session').mkdir()
         (self.root/'host-session/config.json').write_text(json.dumps({'project':'fixture','distribution':'Ubuntu','source':'/home/test/current','composeFiles':['/home/test/current/compose.yaml']}))

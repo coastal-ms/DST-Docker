@@ -46,6 +46,31 @@ services:
       - dst-observations:/data/docker:ro
       - dst-control:/control:ro
       - dst-map-control:/map-control:ro
+  atlas:
+    image: dst-docker:local
+    # The only listener binds to loopback with a private session key. Never
+    # publish a port or grant this container access to the Docker socket.
+    entrypoint: ["python3", "/opt/dst/packaging/docker/atlas-service.py"]
+    command: ["host"]
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    cpus: ${DST_ATLAS_CPUS:-0.015}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m,uid=10001,gid=10001
+      - /home/dst:rw,noexec,nosuid,size=64m,uid=10001,gid=10001
+    volumes:
+      - dst-config:/data/config:ro
+      - dst-state:/data/state
+      - dst-cache:/data/cache
+      - dst-observations:/data/docker:ro
+      - dst-control:/control:ro
+      - dst-map-control:/map-control:ro
   manager:
     image: dst-docker-manager:local
     build:

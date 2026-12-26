@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2] / 'app/tools/DuneAtlas'
 spec = importlib.util.spec_from_file_location('atlas_assets', ROOT / 'atlas_assets.py')
 TERRAIN_FILES = [f'dd-layout-{seed}.webp' for seed in range(12)] + [
-    'hagga-background-v1.webp', 'polar-sink-relief.webp',
+    'hagga-background-v1.webp', 'hagga-basin-8k.webp', 'polar-sink-relief.webp',
 ]
 assets = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(assets)

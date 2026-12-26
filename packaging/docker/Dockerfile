@@ -31,6 +31,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssh-client 
     && chown -R dst:dst /data
 RUN python3 -m venv /opt/dst-python && /opt/dst-python/bin/pip install --no-cache-dir 'psycopg[binary]==3.3.8'
 WORKDIR /opt/dst
+COPY app/resources/atlas-tiles/manifest.json ./app/resources/atlas-tiles/manifest.json
+COPY packaging/docker/fetch-atlas-tiles.py /tmp/fetch-atlas-tiles.py
+RUN python3 /tmp/fetch-atlas-tiles.py ./app/resources/atlas-tiles && rm /tmp/fetch-atlas-tiles.py
 COPY app/ ./app/
 COPY --from=platform-tools /out/ ./app/tools/platform/
 COPY dune-server.ps1 dune-server.config.example LICENSE NOTICE ./

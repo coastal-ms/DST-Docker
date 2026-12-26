@@ -117,11 +117,38 @@ def _terminate(process):
         process.kill()
 
 
+def docker_discovery_timeout(args, timeout):
+    # A cold scan under a shared CPU quota can exceed the old 25s transport
+    # timeout. Keep each enclosing deadline longer than its child process.
+    if len(args)<2 or not Path(args[0]).stem.lower().startswith('python'):
+        return timeout
+    stage=Path(args[1]).name
+    if stage=='snapshot-native.py':return max(timeout, 900)
+    if stage in ('ensure-poi-discovery.py','export-native-pois.py'):return max(timeout, 600)
+    if stage=='discover-runtime.py' or stage.startswith('find-'):return max(timeout, 260)
+    return timeout
+
+
 def run(args, *, timeout, capture_output=False, text=False, input=None, **kwargs):
     env=dict(kwargs.pop("env",os.environ))
     settings=getattr(_local,"settings",None)
     if settings:env.update(DST_ATLAS_IO_PRIORITY=settings[0],DST_ATLAS_IO_ROOT=settings[1])
+    docker=env.get('DST_HOSTING_BACKEND')=='docker' and os.name=='posix'
+    if docker:timeout=docker_discovery_timeout(args,timeout)
     with io_slot(args,env):
+        # Docker remote.ps1 only forwards these file arguments to the
+        # packaged observer. Keep cancellation, timeouts and the I/O slot.
+        if (docker
+                and list(args[:3])==['pwsh','-NoProfile','-File'] and len(args)>=8
+                and Path(args[3]).name=='remote.ps1' and input is None):
+            pairs=args[4:]
+            if len(pairs)%2==0 and set(pairs[::2]) <= {'-CommandFile','-OutputFile','-Timeout','-InputFile'}:
+                options=dict(zip(pairs[::2],pairs[1::2]))
+                source=Path(options.get('-InputFile','')).name
+                if source=='discovery-scan.b64' or source.endswith('-discovery-input.b64'):
+                    pairs=[*pairs,'-Timeout','180']
+                    timeout=max(timeout,190)
+                args=['/usr/bin/python3','/opt/dst/packaging/docker/map-observer-client.py',*pairs]
         return _run(args,timeout=timeout,capture_output=capture_output,text=text,input=input,env=env,**kwargs)
 
 

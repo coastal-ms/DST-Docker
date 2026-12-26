@@ -6,7 +6,7 @@ import { Link } from '../../router'
 import { Icon } from '../../components/Icon'
 
 type File = 'server' | 'game' | 'engine'
-type Field = { id: string; key: string; label: string; group: string; type: string; value: string; editable: boolean; inverted?: boolean; default?: string; help?: string; min?: number; max?: number; clientApply?: boolean; options?: (string | { value: string; label: string })[] }
+type Field = { mapOverride?: boolean; id: string; key: string; label: string; group: string; type: string; value: string; editable: boolean; inverted?: boolean; default?: string; help?: string; min?: number; max?: number; clientApply?: boolean; options?: (string | { value: string; label: string })[] }
 type Target = { id: string; map: string; label: string }
 type Snapshot = { targets: Target[]; target: string; file: File; revision: string; raw: string; overridden: boolean; pendingRestart: boolean; adapterReady: boolean; running?: boolean; fields: Field[] }
 const fileNames: Record<File, string> = { server: 'Custom Server Settings', game: 'Game.ini', engine: 'Engine.ini' }
@@ -130,7 +130,7 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
       setSnapshot(result); setValues(valuesFrom(result))
       if (global && file === 'game') window.dispatchEvent(new Event('dst:server-settings-saved'))
       drafts.current.delete(draftKey(target, file))
-      setMessage(global ? `${fileNames[file]} saved as Global defaults. Maps without their own copy use these values at their next start.` : `${fileNames[file]} saved for ${label}. ${result.pendingRestart ? 'Pending restart: this map will read the saved file at its next start.' : 'No restart is pending.'}`)
+      setMessage(global ? `${fileNames[file]} saved as Global defaults. Each map inherits rules it has not overridden at its next start.` : `${fileNames[file]} saved for ${label}. ${result.pendingRestart ? 'Pending restart: this map will read the saved file at its next start.' : 'No restart is pending.'}`)
       try { sessionStorage.removeItem(draftKey(target, file)) } catch { /* Storage may be disabled. */ }
     } catch (e) { setError(messageOf(e)) }
     finally { setBusy(false) }
@@ -187,8 +187,8 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
           {targets.map(t => <option key={t.id} value={t.id}>{t.id === 'global' ? 'Global settings' : t.label}</option>)}
         </select>
       </label>
-      <span className="text-sm text-text-muted">{global ? 'For maps using Global' :
-        snapshotMatches ? snapshot.overridden ? 'Independent map copy' : 'Using Global · Saving creates a map copy' : ''}</span>
+      <span className="text-sm text-text-muted">{global ? 'Applies unless overridden on a map' :
+        snapshotMatches ? snapshot.overridden ? 'Map overrides · Other rules follow Global' : 'Using Global' : ''}</span>
     </div> : <>
     <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-lg font-semibold">Map settings</h2><p className="mt-1 text-sm text-text-muted">{label} · {fileNames[file]}</p></div><span className="rounded border border-border px-3 py-1 text-sm">{dirty ? 'Unsaved changes' : snapshot?.pendingRestart ? snapshot.running === false ? 'Saved · next start' : 'Saved · pending restart' : global ? 'Global defaults' : 'Saved settings'}</span></div>
     <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
@@ -208,7 +208,7 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
       <p><strong>{mapProgress.phase}</strong> · {mapProgress.detail}</p>
     </div>}
     {snapshotMatches && <>
-      {!children && <details className="rounded-lg border border-border p-3 text-sm"><summary className="cursor-pointer">How these settings apply</summary><p className="mt-1 text-text-muted">{global ? 'Defaults for all maps. A map with its own saved file keeps that copy. Changes apply at the next map start.' : snapshot.overridden ? 'This map uses its own saved file. Future global edits will not replace it.' : 'Currently using the global file. Saving creates an independent copy for this map.'}{!global && ' Changes take effect when this map starts again.'}</p></details>}
+      {!children && <details className="rounded-lg border border-border p-3 text-sm"><summary className="cursor-pointer">How these settings apply</summary><p className="mt-1 text-text-muted">Each map inherits Global World Rules except the rules you override on that map. Changes apply at the next map start.</p></details>}
       {!snapshot.adapterReady && <p className="text-warning">This map needs the updated DST adapter before per-map saves are available. Existing settings are preserved.</p>}
       {children ? children({ label, fields, values, overridden: snapshot.overridden, busy: busy || !snapshot.adapterReady,
         change: (key, value) => setValues(previous => ({ ...previous, [key]: value })) }) : <>
@@ -233,6 +233,7 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
           </div><div className="min-w-0 space-y-2">
           <div>{options.length ? <select id={`map-setting-${field.id}`} className="map-management-input w-full" disabled={busy || !field.editable} value={value} onChange={event => setValues(previous => ({ ...previous, [field.id]: event.target.value }))}><option value="">{defaultLabel ? `Game default (${defaultLabel})` : 'Game default (unset)'}</option>{options.map(option => { const item = typeof option === 'string' ? { value: option, label: option } : option; return <option key={item.value} value={item.value}>{item.label}</option> })}</select> : ['int', 'float'].includes(field.type) && file === 'server' ? <NumericSettingControl inputId={`map-setting-${field.id}`} setting={{ key: field.key, label: field.label, type: field.type as 'int' | 'float', value: defaultValue ?? '', valid: true, min: field.min, max: field.max }} disabled={busy || !field.editable} value={value} wheelOnHover showUnsetSlider={defaultValue !== undefined} unsetPlaceholder={defaultValue} onChange={next => setValues(previous => ({ ...previous, [field.id]: next }))} onCommit={() => {}} /> : <input id={`map-setting-${field.id}`} className="map-management-input w-full" disabled={busy || !field.editable} value={value} placeholder={defaultValue ? `Game default: ${defaultValue}` : 'Not configured'} onChange={event => setValues(previous => ({ ...previous, [field.id]: event.target.value }))} />}</div>
           {(field.min !== undefined || field.max !== undefined) && <p className="text-xs text-text-muted">Allowed: {field.min ?? 'no minimum'}–{field.max ?? 'no maximum'}</p>}
+          {!global && (field.mapOverride ? <button type="button" className="text-xs text-accent" disabled={busy || !field.editable || !value} onClick={() => setValues(previous => ({ ...previous, [field.id]: '' }))}>{value ? 'Map override · Use Global' : 'From Global after save'}</button> : <span>{value !== field.value ? 'Map override after save' : 'From Global'}</span>)}
           {field.clientApply && <p className="text-xs text-warning">Player files too</p>}
           {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
           {defaultValue !== undefined && field.editable && <button type="button" className="text-xs text-accent" disabled={busy} onClick={() => setValues(previous => ({ ...previous, [field.id]: defaultValue }))}>Use default ({defaultValue})</button>}
@@ -263,11 +264,11 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
           return next
         })}>Restore defaults</button>
         <button type="button" className="btn-secondary" disabled={busy || dirty} onClick={() => void load(target, file)}>Refresh</button>
-        {!global && <button type="button" className="btn-secondary" disabled={!snapshot.overridden || dirty || busy || !snapshot.adapterReady} onClick={() => void save(true)}>{children ? 'Replace entire map copy with Global' : 'Use global settings'}</button>}
+        {!global && <button type="button" className="btn-secondary" disabled={!snapshot.overridden || dirty || busy || !snapshot.adapterReady} onClick={() => void save(true)}>{children ? 'Reset all map overrides' : 'Use global settings'}</button>}
         </div></details>
         <span className="text-xs text-text-muted">Changes apply at the next map start.</span>
       </div>
-      <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm">View saved INI for {label}</summary><p className="my-2 text-xs text-text-muted">The saved file is shown here. Unsaved changes above are not included.</p><textarea className="map-management-input h-56 w-full font-mono text-xs" aria-label="Saved map INI" readOnly value={snapshot.raw} /></details>
+      <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm">View saved INI for {label}</summary><p className="my-2 text-xs text-text-muted">This view includes inherited rules and saved overrides. Unsaved changes above are not included.</p><textarea className="map-management-input h-56 w-full font-mono text-xs" aria-label="Saved map INI" readOnly value={snapshot.raw} /></details>
     </>}
     {!children && <div className="flex flex-wrap gap-3 text-sm"><button type="button" className="text-accent" disabled={busy || scopeLocked} onClick={() => select('global', file)}>Global defaults</button><Link to="/server-settings?section=tools" className="text-accent">Specialized editors</Link><Link to="/map?view=lifecycle" className="text-accent">Back to Maps &amp; memory</Link></div>}
   </section>

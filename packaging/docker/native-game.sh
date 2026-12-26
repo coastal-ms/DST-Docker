@@ -35,7 +35,49 @@ for name in UserGame.ini UserEngine.ini UserServerCustomSettings.ini; do
             echo 'The map settings file is not a regular file.' >&2; exit 1
         fi
     done
-    if [ "$name" = UserServerCustomSettings.ini ] && [ -f "$overrides/$name" ]; then source="$overrides/$name"; fi
+    if [ "$name" = UserServerCustomSettings.ini ] && [ -f "$overrides/$name" ]; then
+        # Legacy files are complete until the settings service backs them up.
+        # New files carry only map assignments. Resolve against Global on every start.
+        temporary=$(mktemp "$effective/.dst-settings.XXXXXX")
+        cp "$overrides/$name" "$temporary"
+        if grep -qxF '; DST-MapOverrides-v1' "$temporary" && [ -f "$source" ]; then
+            merged=$(mktemp "$effective/.dst-settings.XXXXXX")
+            LC_ALL=C awk '
+                function emit(  i) {
+                    for (i=1; i<=count; i++) print values[i]
+                    emitted=1
+                }
+                {
+                    text=tolower($0)
+                    sub(/^\357\273\277/, "", text)
+                    gsub(/^[ \t]+|[ \t\r]+$/, "", text)
+                    if (text ~ /^\[/) active=(text=="[/script/dunesandbox.userservercustomsettings]")
+                    key=""
+                    if (active && text ~ /^[a-z_][a-z_0-9]*[ \t]*=/) {
+                        key=text
+                        sub(/[ \t]*=.*/, "", key)
+                    }
+                }
+                FILENAME==ARGV[1] {
+                    if (key!="") { local[key]=1; values[++count]=$0 }
+                    if ($0 ~ /^; DST-WorldRules-v1=/) profile=$0
+                    next
+                }
+                FNR==1 && text !~ /^\[/ { active=0; key="" }
+                (key in local) || /^; DST-WorldRules-v1=/ { next }
+                { print; if (active && !emitted) emit() }
+                END {
+                    if (!emitted) { print "[/Script/DuneSandbox.UserServerCustomSettings]"; emit() }
+                    if (profile!="") print profile
+                }
+            ' "$temporary" "$source" > "$merged"
+            rm -f "$temporary"
+            temporary=$merged
+        fi
+        chmod 600 "$temporary"
+        mv -f "$temporary" "$effective/$name"
+        continue
+    fi
     if [ -f "$source" ]; then
         temporary=$(mktemp "$effective/.dst-settings.XXXXXX")
         cp "$source" "$temporary"; chmod 600 "$temporary"; mv -f "$temporary" "$effective/$name"
@@ -123,6 +165,37 @@ if [ -f "$effective/UserServerCustomSettings.ini" ]; then
     mv -f "$temporary" "$runtime/ServerCustomSettings.ini"
 else
     rm -f "$runtime/ServerCustomSettings.ini"
+fi
+# A restored base can still use BuildingSettings' seven-day default. Mirror a
+# custom map duration into the private game snapshot unless the operator set
+# a seconds override. Leave Funcom's stock 16-hour template alone.
+custom="$effective/UserServerCustomSettings.ini"
+if [ -n "$family" ] && [ -f "$custom" ]; then
+    seconds=$(LC_ALL=C awk '
+        {
+            line=tolower($0)
+            sub(/^\357\273\277/, "", line)
+            sub(/[;#].*$/, "", line)
+            gsub(/^[ \t]+|[ \t\r]+$/, "", line)
+            if (line ~ /^\[/) active=(line=="[/script/dunesandbox.userservercustomsettings]")
+            if (!active) next
+            if (line ~ /^difficultylevel[ \t]*=/) custom=(line ~ /= *custom$/)
+            if (line ~ /^basebackuptooltimerestriction[ \t]*=/) {
+                sub(/^[^=]*=[ \t]*/, "", line)
+                hours=line
+            }
+        }
+        END {
+            if (custom && hours ~ /^([0-9]+([.][0-9]*)?|[.][0-9]+)$/ &&
+                hours+0 != 16 && hours*3600 <= 2147483647)
+                printf "%.0f", int(hours*3600+0.5)
+        }
+    ' "$custom")
+    if [ -n "$seconds" ] &&
+        ! grep -Eiq '^[[:space:]]*m_BaseBackupToolTimeRestrictionInSeconds[[:space:]]*=' "$ini" 2>/dev/null &&
+        ! grep -Eiq '^[[:space:]]*dw\.OverrideBaseBackupToolTimeRestrictionInSeconds[[:space:]]*=' "$effective/UserEngine.ini" 2>/dev/null; then
+        printf '\n[/Script/DuneSandbox.BuildingSettings]\nm_BaseBackupToolTimeRestrictionInSeconds=%s\n' "$seconds" >> "$ini"
+    fi
 fi
 if [ -L "$settings/.dst-startup-exec-commands" ]; then
     echo 'The startup settings projection needs review.' >&2

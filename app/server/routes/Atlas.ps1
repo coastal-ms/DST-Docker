@@ -5,6 +5,7 @@ Register-DuneRoute -Method POST -Path '/api/v1/maps/atlas/session' -Handler {
         # The collector key and loopback address stay on the host. Normal DST
         # authentication protects this same-origin view locally and remotely.
         $result = @{ available=[bool]$session.available }
+        if ($session.hosting -eq 'docker') { $result.mapsDisabled=[bool]$session.mapsDisabled }
         if ($session.available) { $result.url='/api/v1/maps/atlas/view'; $result.mode=$session.mode }
         else { $result.reasonCode=$session.reasonCode }
         Write-DuneJson -Response $res -Body $result

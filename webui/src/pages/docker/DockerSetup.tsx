@@ -1,3 +1,4 @@
+import { AtlasAvailability } from './AtlasAvailability'
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 
@@ -64,6 +65,7 @@ export default function DockerSetup() {
     finally { setPosting(false) }
   }
   return <div className="dc-setup">
+    <AtlasAvailability setup />
     {(error || connectionError || state?.operation?.error) && <div role="alert" className="dc-notice">{error || connectionError || state?.operation?.error}</div>}
     {state?.operation?.phase === 'running' && <div role="status" className="dc-notice">Working on your server…</div>}
     <section className="dc-setup-card"><div className="dc-eyebrow">01 · OFFICIAL GAME FILES</div><h2>Linux server package</h2><p>{state?.assets.state === 'downloaded' ? 'Downloaded and verified.' : 'Waiting for the official server package. Check the installer terminal for download progress or errors. This page updates automatically when the files are ready.'}</p><span className="dc-tag">{state?.assets.images.length ?? 0} container images identified</span></section>

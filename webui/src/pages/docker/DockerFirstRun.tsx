@@ -1,3 +1,4 @@
+import { AtlasAvailability } from './AtlasAvailability'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate } from '../../router'
 import { api } from '../../api/client'
@@ -179,6 +180,7 @@ function FirstWorld({ initial, onFinish }: { initial: SetupState; onFinish: () =
         {step === 0 && <>
           <p>Run and manage your Dune: Awakening server from your browser. We’ll guide you through the first setup, then open your management portal.</p>
           <ul className="first-run-intro"><li>Choose your server identity and connection address.</li><li>Add your Funcom self-host service token.</li><li>Review your settings, then let DST prepare your world.</li></ul>
+          <AtlasAvailability setup />
           <h2>Set up this host</h2>
           <div className="first-run-choice"><span className="first-run-choice-icon" aria-hidden="true">▤</span><div><h3>{state.database ? 'Continue your server setup' : 'Deploy a new server'}</h3><p>{state.database ? 'Continue from your saved progress. Existing server storage and world details are preserved.' : 'Create a fresh world with its own database and initial maps.'}</p></div><span className="first-run-selected" aria-label="Selected">✓</span></div>
           <p className="first-run-hint">Docker and the runtime location were prepared by the installer. This wizard completes your game-server setup.</p>
