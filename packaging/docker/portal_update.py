@@ -23,7 +23,7 @@ def bootstrap(source):
 
 
 def version(value):
-    if not isinstance(value, str) or not re.fullmatch(r'v?\d+\.\d+\.\d+', value):
+    if not isinstance(value, str) or not re.fullmatch(r'v?\d+\.\d+\.\d+(?:\.\d+)?', value):
         raise ValueError('The Docker release has an unsupported version.')
     return tuple(int(part) for part in value.removeprefix('v').split('.'))
 

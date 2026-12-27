@@ -14,7 +14,7 @@ def git_bytes(repository,revision,path):
 def build(repository,revision,output):
     revision=subprocess.check_output(['git','rev-parse','--verify',revision+'^{commit}'],cwd=repository,text=True).strip()
     product=json.loads(git_bytes(repository,revision,'packaging/docker/release.json'))
-    if product.get('name')!='DST Docker' or product.get('repository')!='coastal-ms/DST-Docker' or not re.fullmatch(r'\d+\.\d+\.\d+',product.get('version','')) or product.get('tag')!='v'+product['version']:
+    if product.get('name')!='DST Docker' or product.get('repository')!='coastal-ms/DST-Docker' or not re.fullmatch(r'\d+\.\d+\.\d+(?:\.\d+)?',product.get('version','')) or product.get('tag')!='v'+product['version']:
         raise ValueError('Choose a consistent independent Docker release identity.')
     if product.get('distribution')!='source' or product.get('bootstrap')!='bootstrap.sh':raise ValueError('Expected a source-only release.')
     web=json.loads(git_bytes(repository,revision,'webui/package.json'))

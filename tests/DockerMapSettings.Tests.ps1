@@ -28,8 +28,14 @@ Describe 'Per-map settings use the selected scope and established writers' {
             $script:requests.Add($Request)
             if($Request.action -eq 'status'){return @{ok=$true;data=@{services=@(@{component='game-1'});plan=@{games=@(@{partition=1;map='Survival_1'},@{partition=8;map='DeepDesert_1'})}}}}
             if($Request.action -eq 'map-settings.write'){$script:raw=$Request.raw}
-            return @{ok=$true;data=@{raw=$script:raw;revision=$script:revision;overridden=$true;pendingRestart=$true;adapterReady=$true}}
+            return @{ok=$true;data=@{raw=$script:raw;globalRaw=$script:raw.Replace("GatheringAmount=1.0","GatheringAmount=7");overrideKeys=@("gatheringamount");revision=$script:revision;overridden=$true;pendingRestart=$true;adapterReady=$true}}
         }
+    }
+    It 'returns the Global value alongside the selected map override' {
+        $rule=(Get-DuneDockerMapSettings -Target '8').fields | Where-Object key -eq GatheringAmount
+        $rule.mapOverride | Should -BeTrue
+        $rule.globalValue | Should -Be '7'
+        $rule.value | Should -Be '1.0'
     }
     It 'sends only the selected key when clearing an override' {
         $result=Save-DuneDockerMapSettings @{target='8';file='server';revision=$script:revision;updates=@{GatheringAmount=''};inherit=$false}

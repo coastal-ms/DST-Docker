@@ -194,3 +194,29 @@ def _run(args, *, timeout, capture_output=False, text=False, input=None, **kwarg
             except subprocess.TimeoutExpired:
                 for stream in (process.stdin,process.stdout,process.stderr):
                     if stream:stream.close()
+
+from functools import lru_cache
+
+@lru_cache(maxsize=1)
+def guest_adapter():
+    if os.name!='posix' or os.environ.get('DST_HOSTING_BACKEND')!='docker':return None
+    import importlib.util
+    path=Path('/opt/dst/packaging/docker/map-observer-client.py')
+    if not path.is_file():return None
+    spec=importlib.util.spec_from_file_location('atlas_docker_transport',path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+def read_batch(root,command,source,timeout=35):
+    settings=getattr(_local,'settings',None)
+    env=dict(os.environ)
+    if settings:env.update(DST_ATLAS_IO_PRIORITY=settings[0],DST_ATLAS_IO_ROOT=settings[1])
+    def check():
+        if _cancelled.is_set() or (settings and settings[2].is_set()):raise Cancelled('Map collection stopped')
+    check()
+    with io_slot(['pwsh'],env):
+        check()
+        result=guest_adapter().batch(root,command,source,timeout)
+    check()
+    return result

@@ -144,7 +144,7 @@ class SavedSettings:
         # Bind a draft to its source as well as its bytes: creating/removing an
         # identical override must invalidate a concurrent inherited draft too.
         revision=hashlib.sha256(json.dumps([exists,effective['revision'],global_file['fileExists'],global_file['revision']]).encode()).hexdigest()
-        return {**effective,'raw':raw,'revision':revision,'overridden':overridden,'overrideKeys':keys,'target':target}
+        return {**effective,'raw':raw,'revision':revision,'overridden':overridden,'overrideKeys':keys,'globalRaw':global_file['raw'],'target':target}
 
     def migrate_maps(self, defaults):
         root=self.root()/'.dst-map-settings'

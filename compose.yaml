@@ -50,7 +50,7 @@ services:
     image: dst-docker:local
     # The only listener binds to loopback with a private session key. Never
     # publish a port or grant this container access to the Docker socket.
-    entrypoint: ["python3", "/opt/dst/packaging/docker/atlas-service.py"]
+    entrypoint: ["/opt/dst-python/bin/python3", "/opt/dst/packaging/docker/atlas-service.py"]
     command: ["host"]
     network_mode: host
     init: true

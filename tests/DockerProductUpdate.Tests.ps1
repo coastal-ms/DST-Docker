@@ -28,8 +28,8 @@ Describe 'Docker product update API' {
         $script:updateRequest.force|Should -BeTrue
         $script:updateReply.currentVersion|Should -Be '1.0.12'
     }
-    It 'posts only the exact confirmed release' {
-        & $script:updateRoutes.POST $null $null $null @{tag='v1.0.13';commit=('a'*40);confirmation='UPDATE DST DOCKER'}
+    It 'posts only the exact confirmed release' -ForEach @('v1.0.13','v17.0.4.1') {
+        & $script:updateRoutes.POST $null $null $null @{tag=$_;commit=('a'*40);confirmation='UPDATE DST DOCKER'}
         $script:updateError|Should -Be 0
         $script:updateRequest.action|Should -Be 'install'
         $script:updateRequest.commit|Should -Be ('a'*40)

@@ -24,6 +24,16 @@ class MapSettingsTests(unittest.TestCase):
         return self.store.dispatch({'action':'maps.write','target':target,'file':'server','raw':raw,
             'inherit':inherit,'revision':revision or self.store.map_read(target,'server')['revision']})
 
+    def test_parent_and_local_values_share_a_revision(self):
+        self.global_file.write_text(WORLD_SECTION+'\nWaterExtractionSpeed=7\n')
+        local=self.write('8',WORLD_SECTION+'\nWaterExtractionSpeed=5\n')
+        self.assertIn('WaterExtractionSpeed=7',local['globalRaw'])
+        self.assertIn('WaterExtractionSpeed=5',local['raw'])
+        self.assertEqual(self.store.map_read('1','server')['raw'],local['globalRaw'])
+        self.global_file.write_text(WORLD_SECTION+'\nWaterExtractionSpeed=9\n')
+        with self.assertRaises(SettingsConflict):
+            self.write('8',inherit=True,revision=local['revision'])
+
     def test_each_catalog_key_is_the_only_override_when_edited_alone(self):
         # Distinct sentinel values exercise INI routing independently of game validation.
         catalog = Path(__file__).resolve().parents[2]/'webui/src/pages/gameconfig/inGameRules.ts'

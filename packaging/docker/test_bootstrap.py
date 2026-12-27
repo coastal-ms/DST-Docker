@@ -51,14 +51,14 @@ class BootstrapTests(unittest.TestCase):
 
     def test_latest_tag_is_resolved_to_commit_and_arguments_forwarded(self):
         commit = 'a' * 40
-        responses = [json.dumps({'tag_name':'v1.0.0'}).encode(), json.dumps({'object':{'sha':commit,'type':'commit'}}).encode(), archive()]
+        responses = [json.dumps({'tag_name':'v17.0.4.1'}).encode(), json.dumps({'object':{'sha':commit,'type':'commit'}}).encode(), archive()]
         with patch.dict(module, download=lambda *args: responses.pop(0), token=lambda: ''):
             with patch('subprocess.call', return_value=0) as call:
                 self.assertEqual(module['main'](['--prefix','/tmp/dst-fixture','--non-interactive']), 0)
                 args, kwargs = call.call_args
                 self.assertEqual(args[0][-3:], ['--prefix','/tmp/dst-fixture','--non-interactive'])
                 self.assertEqual(kwargs['env']['task_package_revision'], commit)
-                self.assertEqual(kwargs['env']['task_product_version'], '1.0.0')
+                self.assertEqual(kwargs['env']['task_product_version'], '17.0.4.1')
 
     def test_redirect_drops_private_credentials_on_another_host(self):
         import urllib.request

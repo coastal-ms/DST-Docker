@@ -104,7 +104,14 @@ function Get-DuneDockerMapSettings {
     $reply=Invoke-DuneDockerManager -Request @{action='map-settings.read';target=$Target;file=$File}
     if(-not $reply.ok){throw $reply.error}
     $fields=@(Get-DuneDockerMapSettingFields -File $File -Raw ([string]$reply.data.raw))
+    $parentValues = @{}
+    if($Target -ne 'global' -and $File -eq 'server' -and $null -ne $reply.data['globalRaw']){
+        foreach($rule in Get-DuneDockerMapSettingFields -File $File -Raw ([string]$reply.data.globalRaw)){
+            $parentValues[$rule.key] = [string]$rule.value
+        }
+    }
     foreach($field in $fields){
+        if($parentValues.ContainsKey($field.key)){ $field.globalValue = [string]$parentValues[$field.key] }
         $field.mapOverride = $field.key -in @($reply.data['overrideKeys'])
     }
     return @{targets=$targets;target=$Target;file=$File;revision=$reply.data.revision;raw=$reply.data.raw;

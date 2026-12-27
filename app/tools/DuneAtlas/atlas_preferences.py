@@ -35,12 +35,15 @@ def validate_layers(layers):
  return sorted(set(layers))
 
 def validate(value):
- if not isinstance(value,dict) or set(value)-{'region','layers','refreshSeconds','layersByRegion'}:raise ValueError('Invalid selections')
+ if not isinstance(value,dict) or set(value)-{'region','layers','refreshSeconds','layersByRegion','keepLive'}:raise ValueError('Invalid selections')
  region=value.get('region')
  if region not in _regions:raise ValueError('Invalid map')
  seconds=value.get('refreshSeconds',3)
  if type(seconds) is not int or seconds not in _speeds:raise ValueError('Invalid refresh speed')
  result={'region':region,'layers':validate_layers(value.get('layers')),'refreshSeconds':seconds}
+ if 'keepLive' in value:
+  if type(value['keepLive']) is not bool:raise ValueError('Invalid Keep Live setting')
+  result['keepLive']=value['keepLive']
  if 'layersByRegion' in value:
   profiles=value['layersByRegion']
   if not isinstance(profiles,dict) or set(profiles)-set(_regions):raise ValueError('Invalid map selections')
