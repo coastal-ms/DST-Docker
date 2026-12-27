@@ -9,7 +9,7 @@ def package(template,archive,revision,version=''):
     if not revision or any(c not in '0123456789abcdef' for c in revision) or len(revision)!=40:raise ValueError('Choose a complete Git commit ID.')
     digest=hashlib.sha256(archive).hexdigest()
     encoded=base64.encodebytes(archive).decode('ascii')
-    if version and not __import__('re').fullmatch(r'\d+\.\d+\.\d+',version):raise ValueError('Choose a stable Docker version.')
+    if version and not __import__('re').fullmatch(r'\d+\.\d+\.\d+(?:\.\d+)?',version):raise ValueError('Choose a stable Docker version.')
     payload="task_product_version='"+version+"'\ntask_package_sha='"+digest+"'\ntask_package_revision='"+revision+"'\ndst_embedded_source() {\nbase64 --decode <<'DST_BUNDLED_SOURCE'\n"+encoded+"DST_BUNDLED_SOURCE\n}\n"
     marker='# DST_EMBEDDED_SOURCE\n'
     if template.count(marker)!=1:raise ValueError('Installer template marker changed.')

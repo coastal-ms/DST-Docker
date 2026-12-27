@@ -45,3 +45,85 @@ if __name__=='__main__':
             completed+=1
         finally:connection.close()
     if not completed:raise RuntimeError('No native map reader is available.')
+
+# The collector already owns the profile and the isolated map sockets.
+# Only its database worker touches the connection. Never accept viewer SQL.
+_connection = None
+_config = None
+REGIONS = {'DeepDesert': '8', 'HaggaBasin': '1', 'PolarCap_1': 'polar'}
+
+
+def snapshot(sql):
+    import psycopg
+    import database
+    global _connection, _config
+    try:
+        maintenance = database.CONFIG.parent / 'docker-maintenance.json'
+        if maintenance.exists() and json.loads(maintenance.read_text()).get('active'):
+            raise RuntimeError('Maintenance in progress')
+        config, password = database.load_config(database.CONFIG)
+        if _connection is None or _connection.closed or _config != (config, password):
+            if _connection is not None:
+                _connection.close()
+            _connection = psycopg.connect(host=config['host'], port=config.get('port', 5432),
+                dbname=config['database'], user=config['user'], password=password,
+                connect_timeout=8, application_name='DST Docker Atlas',
+                options='-c statement_timeout=25000 -c lock_timeout=5000')
+            _connection.read_only = True
+            _config = (config, password)
+        with _connection.transaction():
+            row = _connection.execute(sql).fetchone()
+            return json.loads(row[0])
+    except Exception:
+        if _connection is not None:
+            _connection.close()
+        _connection = _config = None
+        raise RuntimeError('Read-only Atlas snapshot unavailable') from None
+
+
+def observe(region, command, source=b'', timeout=5):
+    import subprocess
+    target = Path('/map-control/game-' + REGIONS[region] + '.sock')
+    body = {'command': command, 'timeout': timeout, 'input': base64.b64encode(source).decode()}
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(timeout + 2)
+        connection.connect(str(target))
+        connection.sendall(json.dumps(body).encode() + b'\n')
+        with connection.makefile('rb') as stream:
+            reply = json.loads(stream.readline(48*1024*1024))
+    if not reply.get('ok'):
+        raise OSError('Map observer unavailable')
+    return subprocess.CompletedProcess([], 0, base64.b64decode(reply['output'], validate=True))
+
+
+def batch(root, command, source, timeout):
+    region = {'hagga':'HaggaBasin','polar':'PolarCap_1'}.get(Path(root).name,'DeepDesert')
+    return observe(region, command, source, timeout)
+
+
+def running_maps():
+    found = {}
+    for region, token in [('DeepDesert','DeepDesert_1'),('HaggaBasin','Survival_1'),('PolarCap_1','PolarCap_1')]:
+        command = """for d in /proc/[0-9]*; do
+            readlink "$d/exe" 2>/dev/null | grep -q DuneSandboxServer || continue
+            grep -aqF '%s' "$d/cmdline" || continue
+            echo "${d##*/} $(cut -d ' ' -f22 "$d/stat")"; break
+        done""" % token
+        try:
+            pid, started = observe(region, command).stdout.decode().split()
+            if started.isdecimal():
+                found[region] = (int(pid), started)
+        except (OSError, ValueError, KeyError):
+            continue
+    return found
+
+
+def build_for(region, context):
+    pid, started = context.get('pid'), str(context.get('startTime'))
+    if type(pid) is not int or pid <= 0 or not started.isdecimal():
+        return None
+    if running_maps().get(region) != (pid, started):
+        return None
+    digest = observe(region, f'sha256sum /proc/{pid}/exe', timeout=60).stdout.split()
+    if digest and running_maps().get(region) == (pid, started):
+        return digest[0].decode()

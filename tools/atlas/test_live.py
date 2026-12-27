@@ -42,6 +42,145 @@ def action(value, path, payload=None, timing="local"):
 
 
 class LiveIntentTests(unittest.TestCase):
+    def test_static_marker_fallback_and_no_viewer_discovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=service(Path(folder)/'bundle',Path(folder)/'settings')
+            classify=s.atlas_runtime.marker_type
+            for asset,expected in [('EcoLab','Ecolab'),('Cave','Cave'),('ShipWreck','Shipwreck'),('Other','None')]:
+                site=dict(type='None',configAsset='StaticMarker_'+asset,overrideType=False)
+                self.assertEqual(classify(site),expected)
+                self.assertEqual(classify(dict(site,overrideType=True)),'None')
+                self.assertEqual(classify(dict(site,type='Taxi')),'Taxi')
+            s.PARALLEL_MAPS=s.live_enabled=True
+            s.pending_places.add('DeepDesert')
+            self.assertIn('pois',s.continuous_jobs())
+            with patch.object(s.atlas_runtime,'collect_pois') as observe:
+                s.collect_pois_once()
+                observe.assert_called_once_with(s.ROOT,s.ROOT)
+            self.assertNotIn('pois',s.continuous_jobs())
+            self.assertIn('placesUpdatedAt',s.state)
+
+    def test_worm_change_does_not_freeze_other_live_layers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=service(Path(folder)/'bundle',Path(folder)/'settings')
+            s.state['haggaNative']=dict(systems=[dict(name='SandwormSubsystem')])
+            def read(native,**kwargs):
+                if native['systems']:raise ValueError('Worm territories changed')
+                return dict(items=[],vehicles=[dict(entityId='1')],players=[],storms=[])
+            s.worm_readers['HaggaBasin']=types.SimpleNamespace(read=read)
+            s.collect_worms_once('HaggaBasin')
+            self.assertTrue(s.state['haggaWormFeed']['wormsPending'])
+            self.assertEqual(s.state['haggaWormFeed']['vehicles'],[dict(entityId='1')])
+            self.assertIn('haggaNative',s.urgent_jobs)
+
+    def test_restart_clears_old_positions_and_ready_rechecks_only_affected_region(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=service(Path(folder)/'bundle',Path(folder)/'settings')
+            s.PARALLEL_MAPS=True
+            s.live_enabled=True
+            s.state.update(mapsDisabled=False,haggaWormFeed=dict(pid=43,startTime='100'),wormFeed=dict(pid=42,startTime='99'))
+            ids={'DeepDesert':(42,'99'),'HaggaBasin':(43,'101')}
+            s.warm_finished.update(native=ids['DeepDesert'],haggaNative=ids['HaggaBasin'])
+            s.queue_startup(ids,2)
+            self.assertIsNone(s.state['haggaWormFeed'])
+            self.assertEqual(s.state['wormFeed']['pid'],42)
+            first={'servers':[dict(map='Survival_1',alive=True,ready=False)]}
+            ready={'servers':[dict(map='Survival_1',alive=True,ready=True)]}
+            s.queue_ready_maps(first,ready)
+            self.assertEqual(s.warming,{'haggaNative':(43,'101')})
+            s.warming.clear()
+            s.queue_ready_maps(ready,ready)
+            self.assertFalse(s.warming)
+
+    def test_selected_map_prioritizes_vehicle_discovery_without_viewer_fanout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=service(Path(folder)/'bundle',Path(folder)/'settings')
+            s.PARALLEL_MAPS=True
+            s.state['haggaNative']={'pid':43}
+            for viewer in ('first','second'):
+                s.touch_viewer(viewer,dict(region='HaggaBasin',layers=['vehicles']))
+            self.assertEqual(s.pending_vehicles,{'HaggaBasin'})
+            with patch.object(s.atlas_runtime,'refresh_actor_cache',return_value=True) as discover:
+                s.collect_actor_caches()
+                discover.assert_called_once_with(s.REGIONS['HaggaBasin'].folder,s.state['haggaNative'],'vehicle')
+            self.assertFalse(s.pending_vehicles)
+
+    def test_guest_startup_batch_once_then_only_restarted_map(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=service(Path(folder)/'bundle',Path(folder)/'settings')
+            s.PARALLEL_MAPS=True
+            s.live_enabled=True
+            ids={'DeepDesert':(42,'100'),'HaggaBasin':(43,'101'),s.POLAR:(44,'102')}
+            s.state['mapsDisabled']=True
+            s.queue_startup(ids,1)
+            self.assertFalse(s.warming)
+            s.state['mapsDisabled']=False
+            s.queue_startup(ids,2)
+            self.assertEqual(len(s.warming),3)
+            s.touch_viewer('v',dict(region='HaggaBasin',layers=[]))
+            self.assertEqual(s.next_warm_job(),'haggaNative')
+            for job,(pid,start) in list(s.warming.items()):
+                s.state[job]=dict(pid=pid,startTime=start)
+                s.finish_warm_job(job,3)
+            s.queue_startup(ids,20)
+            self.assertFalse(s.warming)
+            ids['HaggaBasin']=(43,'200')
+            s.queue_startup(ids,40)
+            self.assertEqual(s.warming,{'haggaNative':(43,'200')})
+            s.finish_warm_job('haggaNative',44)
+            s.queue_startup(ids,45)
+            self.assertFalse(s.warming)
+            s.queue_startup(ids,80)
+            self.assertEqual(s.next_warm_job(),'haggaNative')
+
+    def test_warm_workers_serialize_without_viewers_and_go_idle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=service(Path(folder)/'bundle',Path(folder)/'settings')
+            s.PARALLEL_MAPS=True
+            s.live_enabled=True
+            ids={'DeepDesert':(10,'1'),'HaggaBasin':(11,'2')}
+            s.queue_startup(ids,0)
+            seen=[]
+            def sample(name):
+                seen.append((name,len(s.active_jobs)))
+                pid,start=ids[s.map_jobs[name]]
+                s.state[name]=dict(pid=pid,startTime=start)
+                time.sleep(.1)
+            threads=[threading.Thread(target=s.collection_worker,args=(job,lambda n=job:sample(n)),daemon=True)
+                     for job in list(s.warming)]
+            try:
+                for t in threads:t.start()
+                with s.control:self.assertTrue(s.control.wait_for(lambda:not s.warming,timeout=4))
+                s.queue_startup(ids,60)
+                self.assertFalse(s.warming)
+                self.assertCountEqual(seen,[('native',1),('haggaNative',1)])
+            finally:
+                s.stop.set()
+                with s.control:s.control.notify_all()
+                for t in threads:t.join(1)
+
+
+    def test_guest_discovery_tracks_viewers_without_losing_cached_regions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            value=service(Path(folder)/'bundle',Path(folder)/'settings')
+            value.PARALLEL_MAPS=True
+            value.live_enabled=True
+            value.touch_viewer('first')
+            self.assertEqual(value.watched_regions,{'DeepDesert'})
+            value.state['native']={'cached':True}
+            value.touch_viewer('first',{'region':'HaggaBasin','layers':[]})
+            self.assertEqual(value.watched_regions,{'HaggaBasin'})
+            with patch.object(value.atlas_runtime,'collect_pois') as read:
+                value.collect_pois_once()
+                read.assert_called_once_with(value.ROOT/'hagga',value.ROOT)
+            value.touch_viewer('other',{'region':'DeepDesert','layers':[]})
+            self.assertEqual(value.watched_regions,{'HaggaBasin','DeepDesert'})
+            self.assertEqual(value.state['native'],{'cached':True})
+            value.viewers.release('first')
+            value.sync_viewer_demand()
+            self.assertEqual(value.watched_regions,{'DeepDesert'})
+
+
     def test_selected_map_discovery_runs_before_other_map_on_return(self):
         with tempfile.TemporaryDirectory() as folder:
             value=service(Path(folder)/'bundle',Path(folder)/'settings')

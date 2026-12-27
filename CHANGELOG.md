@@ -1,5 +1,13 @@
 # DST Docker changelog
 
+## [17.0.4.1]
+
+- Use Global restores the current Global value. Different from Global shows only the selected map's differences, including unsaved edits.
+- Track players, vehicles, storms and worms more smoothly across all three maps. Live positions stay in memory and update independently of slower map scans.
+- Reuse verified map discovery after updates and refresh it when the game process changes.
+- Enabled Live Maps keep collecting positions even without viewers. The shared collector budget remains 5% of host CPU. Disable Maps stops collection without stopping the game.
+- When upgrading from 17.0.4, run the installer because the older updater only recognizes three-part versions.
+
 ## [17.0.4]
 
 - Limit Atlas collection and map readers together across the host. See the CPU budget and switch maps off in Setup or Settings.

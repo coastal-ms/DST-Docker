@@ -13,11 +13,15 @@ import socket
 import socketserver
 import struct
 import subprocess
-import tempfile
 import threading
 
 LIMIT=32*1024*1024
 SLOTS=threading.BoundedSemaphore(2)
+
+
+def memory_output():
+    # Seekable output keeps the per-child file-size limit without disk staging.
+    return os.fdopen(os.memfd_create('dst-atlas', os.MFD_CLOEXEC), 'w+b')
 
 
 def limits():
@@ -36,7 +40,7 @@ class Handler(socketserver.StreamRequestHandler):
             if not isinstance(command,str) or len(command)>131072 or type(timeout) is not int or not 1<=timeout<=300:
                 raise ValueError('Invalid observer request.')
             source=base64.b64decode(request.get('input',''),validate=True)
-            with SLOTS,tempfile.TemporaryFile() as output,tempfile.TemporaryFile() as errors:
+            with SLOTS,memory_output() as output,memory_output() as errors:
                 result=subprocess.Popen(['/bin/bash','-c',command],stdin=subprocess.PIPE,stdout=output,stderr=errors,
                     preexec_fn=limits,start_new_session=True)
                 try:result.communicate(source,timeout=timeout)

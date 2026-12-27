@@ -27,7 +27,9 @@ class ProductUpdateTests(unittest.TestCase):
     def test_numeric_comparison_does_not_offer_downgrades(self):
         self.assertGreater(update.version('1.0.12'), update.version('v1.0.9'))
         self.assertLess(update.version('1.0.12'), update.version('1.1.0'))
-        for value in ['v1.0.13-preview', '../../x', '', 12]:
+        self.assertLess(update.version('17.0.4'), update.version('v17.0.4.1'))
+        self.assertLess(update.version('17.0.4.10'), update.version('17.0.5'))
+        for value in ['17.0.4.1.2', 'v17.0.4.1-preview', 'v1.0.13-preview', '../../x', '', 12]:
             with self.assertRaises(ValueError): update.version(value)
 
     @unittest.skipUnless(os.geteuid()==0,'Requires isolated root ownership fixture')

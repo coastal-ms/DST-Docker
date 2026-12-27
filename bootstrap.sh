@@ -62,7 +62,7 @@ def main(args):
     auth = token()
     release = json.loads(download(opener, '/releases/latest', auth, 1024**2))
     tag = release['tag_name']
-    if not re.fullmatch(r'v\d+\.\d+\.\d+', tag): raise ValueError('Invalid release tag.')
+    if not re.fullmatch(r'v\d+\.\d+\.\d+(?:\.\d+)?', tag): raise ValueError('Invalid release tag.')
     ref = json.loads(download(opener, '/git/ref/tags/' + tag, auth, 1024**2))['object']
     for _ in range(5):
         if ref.get('type') == 'commit': break

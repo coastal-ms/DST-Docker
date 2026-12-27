@@ -49,7 +49,7 @@ export function AtlasAvailability({ setup = false }: { setup?: boolean }) {
 
   return <section className="card p-4 space-y-2" aria-label="Live map settings">
     <h3 className="font-semibold">Live maps</h3>
-    <p className="text-sm">Local and remote viewers use server CPU while Atlas collects live data. Docker limits the collector and map readers together to under 5% of host CPU. Game servers and portal traffic use additional CPU.</p>
+    <p className="text-sm">Atlas collects live positions even with no viewers. Local and remote viewers use server CPU for additional layers. Docker limits the collector and map readers together to under 5% of host CPU. Game servers and portal traffic use additional CPU.</p>
     <p className="text-sm">Disable Maps stops collection for everyone, including remote viewers. The last snapshot stays available. Your game servers keep running.</p>
     {!expanded ? <button className="btn-secondary" type="button" onClick={() => setExpanded(true)}>Manage live maps</button> : <>
     <div role="status" className="text-sm">

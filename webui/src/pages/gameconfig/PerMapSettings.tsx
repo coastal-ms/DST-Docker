@@ -6,7 +6,7 @@ import { Link } from '../../router'
 import { Icon } from '../../components/Icon'
 
 type File = 'server' | 'game' | 'engine'
-type Field = { mapOverride?: boolean; id: string; key: string; label: string; group: string; type: string; value: string; editable: boolean; inverted?: boolean; default?: string; help?: string; min?: number; max?: number; clientApply?: boolean; options?: (string | { value: string; label: string })[] }
+type Field = { globalValue?: string; mapOverride?: boolean; id: string; key: string; label: string; group: string; type: string; value: string; editable: boolean; inverted?: boolean; default?: string; help?: string; min?: number; max?: number; clientApply?: boolean; options?: (string | { value: string; label: string })[] }
 type Target = { id: string; map: string; label: string }
 type Snapshot = { targets: Target[]; target: string; file: File; revision: string; raw: string; overridden: boolean; pendingRestart: boolean; adapterReady: boolean; running?: boolean; fields: Field[] }
 const fileNames: Record<File, string> = { server: 'Custom Server Settings', game: 'Game.ini', engine: 'Engine.ini' }
@@ -35,7 +35,10 @@ function validation(field: Field, value: string) {
   return ''
 }
 
+export type RuleFilter = 'all' | 'edited' | 'different'
 export type MapEditor = {
+  ruleFilter?: RuleFilter
+  setRuleFilter?: (filter: RuleFilter) => void
   label: string
   fields: Field[]
   values: Record<string, string>
@@ -44,6 +47,7 @@ export type MapEditor = {
   change: (key: string, value: string) => void
 }
 export function PerMapSettings({ actions, children, onDirtyChange, onTargetChange, initialTarget = '', scopeLocked = false }: { actions?: HTMLElement | null; children?: (map?: MapEditor) => React.ReactNode; onDirtyChange?: (dirty: boolean) => void; onTargetChange?: (target: string) => void; initialTarget?: string; scopeLocked?: boolean }) {
+  const [ruleFilter, setRuleFilter] = useState<RuleFilter>('all')
   const [targets, setTargets] = useState<Target[]>([globalTarget])
   const [target, setTarget] = useState(() => initialTarget || 'global')
   const [file, setFile] = useState<File>(() => { return 'server' })
@@ -119,6 +123,7 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
       try { sessionStorage.setItem(draftKey(target, file), JSON.stringify({ snapshot, values })) } catch { /* The in-memory draft remains available. */ }
     }
     if (nextTarget !== 'global') nextFile = 'server'
+    if (nextTarget === 'global') setRuleFilter('all')
     setTarget(nextTarget); setFile(nextFile); setCategory(''); setMessage('')
     if (nextTarget !== target) onTargetChange?.(nextTarget)
   }
@@ -210,7 +215,7 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
     {snapshotMatches && <>
       {!children && <details className="rounded-lg border border-border p-3 text-sm"><summary className="cursor-pointer">How these settings apply</summary><p className="mt-1 text-text-muted">Each map inherits Global World Rules except the rules you override on that map. Changes apply at the next map start.</p></details>}
       {!snapshot.adapterReady && <p className="text-warning">This map needs the updated DST adapter before per-map saves are available. Existing settings are preserved.</p>}
-      {children ? children({ label, fields, values, overridden: snapshot.overridden, busy: busy || !snapshot.adapterReady,
+      {children ? children({ ruleFilter, setRuleFilter, label, fields, values, overridden: snapshot.overridden, busy: busy || !snapshot.adapterReady,
         change: (key, value) => setValues(previous => ({ ...previous, [key]: value })) }) : <>
       {file === 'server' && <p className="text-sm text-text-muted">Custom Settings and UserGame PvP controls can overlap. Review both files when changing PvP.</p>}
       {file !== 'server' && <p className="text-sm text-text-muted">Structured settings are shown here. Complex arrays and startup console variables remain in the specialized global controls. Settings marked “Player files too” also require matching client configuration.</p>}
