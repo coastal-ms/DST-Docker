@@ -1,5 +1,10 @@
 # DST Docker changelog
 
+## [17.0.5]
+
+- Include the Base Reconstruction Tool steps in the Across the Gap and Taxation / Exchange Journey presets.
+- Atlas shows when a map is unloaded, pauses live reads, and resumes updates when the map is ready.
+
 ## [17.0.4.1]
 
 - Use Global restores the current Global value. Different from Global shows only the selected map's differences, including unsaved edits.
