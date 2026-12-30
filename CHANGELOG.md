@@ -1,5 +1,13 @@
 # DST Docker changelog
 
+## [17.0.6]
+
+- Choose whether players can restore stored bases across allowed maps in the same battlegroup.
+- See whether saving a Landsraad task goal updated the current term. The game checks House claims when a faction makes its next contribution.
+- Open the experimental Dune Base Builder from Blueprint export, and keep backup dates readable alongside file sizes.
+- Browse Journey nodes with the shared Windows controls and see which augments qualify for Max Augment Attributes.
+- See Docker settings-save results and when matching player INI files are needed.
+
 ## [17.0.5]
 
 - Include the Base Reconstruction Tool steps in the Across the Gap and Taxation / Exchange Journey presets.

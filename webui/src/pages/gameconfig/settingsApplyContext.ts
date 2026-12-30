@@ -4,7 +4,7 @@ export type SettingsChange = { label: string; before: string; after: string; tar
 export type SettingsDraft = {
   changes: SettingsChange[]
   ready: boolean
-  apply: () => Promise<void>
+  apply: () => Promise<void | { notice?: string; needsPlayerIni?: boolean }>
   validate?: () => Promise<void>
   snapshot?: () => SettingsDraft
 }
