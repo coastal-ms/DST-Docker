@@ -103,14 +103,20 @@ export function ServerSettings({ initialSection = 'official' }: { initialSection
     selected.sort(([a], [b]) => Number(a === 'time of day') - Number(b === 'time of day'))
     await runSettingsApply(async update => {
       const saved: string[] = []
+      const notices: string[] = []
+      let needsPlayerIni = false
       try {
         for (const [,draft] of selected) await draft.validate?.()
         for (const [id,draft] of selected) {
           update({stage:'saving',message:`Saving ${id} settings…`})
-          await draft.apply();saved.push(id)
+          const result = await draft.apply()
+          if (result?.notice) notices.push(result.notice)
+          if (result?.needsPlayerIni) needsPlayerIni = true
+          saved.push(id)
         }
         window.dispatchEvent(new Event('dst:server-settings-saved'))
-        update({message:'Settings saved. Changes load at the next map start.'})
+        const guidance = needsPlayerIni ? ' Share the matching INI instructions from Player Compatibility.' : ''
+        update({message:['Settings saved. Startup rules load at the next map start.' + guidance, ...notices].join(' ')})
         try { await forceRefresh() } catch { /* Saved files are already verified. */ }
       } catch (error) {
         update({message:null,error:`${error instanceof Error ? error.message : String(error)}${saved.length ? ` Already saved: ${saved.join(', ')}.` : ''}`})

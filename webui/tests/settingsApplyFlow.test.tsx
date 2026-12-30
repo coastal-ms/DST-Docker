@@ -8,7 +8,7 @@ import { useSettingsDraft } from '../src/pages/gameconfig/settingsApplyContext'
 
 const state = vi.hoisted(() => ({
   managed: true, stopped: false, outsideEdit: false, fail: '', events: [] as string[],
-  docker: false, hostRunning: true, api: vi.fn(),
+  docker: false, hostRunning: true, api: vi.fn(), notice: '',
 }))
 vi.mock('../src/hooks/useStatus', () => ({ useStatusSnapshot: () => null, useStatus: () => ({
   status: { vm: { running: true }, bg: { state: state.stopped ? 'stopped' : 'running', gameServers: state.stopped ? [] : [{}] } },
@@ -31,6 +31,7 @@ function Draft({ id }: { id: string }) {
       state.events.push(`save:${id}:${value}`)
       if (state.fail === id) throw new Error(`${id} write failed`)
       setValue('old')
+      if (state.notice) return { notice: state.notice, needsPlayerIni: true }
     },
   })
   return <input aria-label={`${id} value`} value={value} onChange={e => setValue(e.target.value)} />
@@ -39,7 +40,7 @@ function Draft({ id }: { id: string }) {
 beforeEach(() => {
   clearSettingsApplyResult()
   state.managed = true; state.stopped = false; state.outsideEdit = false; state.fail = ''; state.events = []
-  state.docker = false; state.hostRunning = true
+  state.docker = false; state.hostRunning = true; state.notice = ''
   state.api.mockReset().mockImplementation(async (path: string, options?: RequestInit) => {
     if (path === '/api/gameconfig/retail-startup-sync') return { enabled: state.managed }
     if (path === '/api/status/refresh') return {
@@ -236,15 +237,16 @@ it('reports a save failure after navigation and does not restart', async () => {
 })
 
 
-it('saves Docker drafts while maps run without a confirmation or stop/start', async () => {
+it('shows startup, live Landsraad, and player compatibility feedback without stopping Docker maps', async () => {
   vi.stubEnv('VITE_DST_EDITION','docker')
+  state.notice = 'Set the task goal to 5500 for 25 Houses in term 12.'
   render(<><SettingsApplyProgress /><ServerSettings initialSection="advanced" /></>)
   fireEvent.click(screen.getByRole('button',{name:'File Tools'}))
   fireEvent.change(screen.getByLabelText('official value'),{target:{value:'live draft'}})
   fireEvent.click(screen.getByRole('button',{name:/Save settings/}))
   await waitFor(()=>expect(state.events).toEqual(['save:official:live draft']))
   expect(screen.queryByRole('alertdialog')).toBeNull()
-  const notice = screen.getByText('Settings saved. Changes load at the next map start.')
+  const notice = screen.getByText(/^Settings saved\. Startup rules load at the next map start\. Share the matching INI instructions from Player Compatibility\. Set the task goal to 5500 for 25 Houses in term 12\.$/)
   expect(notice.parentElement).toHaveClass('fixed')
   fireEvent.click(screen.getByRole('button',{name:'Dismiss'}))
   expect(notice).not.toBeInTheDocument()

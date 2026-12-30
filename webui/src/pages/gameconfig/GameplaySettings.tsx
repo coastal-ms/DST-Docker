@@ -1,4 +1,5 @@
 import { BACKUP_MAPS_KEY, BackupMaps } from './BackupMaps'
+import { CrossMapRestorePanel } from './CrossMapRestorePanel'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '../../router'
 import { Icon } from '../../components/Icon'
@@ -156,7 +157,10 @@ function Details({ r, onPlayerFile, rows, game, map, custom, jump, conflictingDr
       {profileData(map ?? custom).profileError && <p role="alert">{profileData(map ?? custom).profileError}</p>}
       {conflictingDraft && <p>Save or undo edits to rules this preset would replace before switching.</p>}
     </>}
-    {backupMaps ? <BackupMaps row={r} undo={() => game.change(r.key, r.saved)}/> : isComplex(r) && r.field && <fieldset disabled={r.disabled}>{game.complex(r.field, true)}</fieldset>}
+    {backupMaps ? <>
+      <BackupMaps row={r} undo={() => game.change(r.key, r.saved)} />
+      {!map && import.meta.env.VITE_DST_EDITION === 'docker' && <CrossMapRestorePanel />}
+    </> : isComplex(r) && r.field && <fieldset disabled={r.disabled}>{game.complex(r.field, true)}</fieldset>}
     <div className="wr-meta">
       <span>{source}{!r.value && !isComplex(r) && r.base && !otherSet && !r.experimental && !preset && ' · Default ' + display(r,r.base)}{r.dirty ? ' · Edited' : ''}</span>
       {r.field?.unit && <span>{r.field.unit}</span>}

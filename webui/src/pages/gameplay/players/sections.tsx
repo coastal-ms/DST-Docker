@@ -1,3 +1,4 @@
+import { JourneyNodesBrowser } from '../../../components/JourneyNodesBrowser'
 import { EmoteGrantForm } from '../../../components/EmoteGrantForm'
 import { confirmAction, promptConfirmation } from '../../../util/actionConfirmation'
 import { CosmeticMultiSelect, type CosmeticGrantSummary } from '../../../components/CosmeticMultiSelect'
@@ -868,8 +869,8 @@ const ACTIONS: ActionDef[] = [
     confirm: p => `Repair orphaned building pieces on ${p.name}?\n\nRemoves the specific dead Gunner/Sentinel building-set piece ids a 2026-09-22 Funcom patch orphaned, which can crash the client's construction tool. Only those exact ids are touched — nothing else. No-op if none are present. Player must be offline.`,
     run: p => repairOrphanedBuildingPieces(p.id) },
   { id: 'max-augment-attributes', group: 'Items', label: 'Max Augment Attributes', icon: 'Sparkles',
-    rowNote: 'Sets every non-zero attribute roll on this player’s augments to maximum. Relog required.',
-    confirm: p => `Max every non-zero attribute roll on ${p.name}'s augments?\n\nThis is intentionally overpowered and changes every augment owned by this player. The player must relog before the changes appear in-game.`,
+    rowNote: 'If you only have a schematic, learn it and craft the augment first. This maximizes existing non-zero rolls on crafted augments in the character’s inventory. Relog to see the changes.',
+    confirm: p => `Max existing non-zero attribute rolls on crafted augments in ${p.name}'s inventory? The player must relog to see the changes.`,
     run: p => maxAugmentAttributes(p.id) },
   { id: 'restore-destroyed', group: 'Items', label: 'Restore Destroyed Items', icon: 'Heart',
     confirm: p => `Restore destroyed gear on ${p.name}? Re-seeds CurrentDurability for items at 0/NULL.`,
@@ -4061,18 +4062,12 @@ function LandsraadSection({ player, canWrite, demo, refreshKey, flash, onChanged
 // pagination, per-row Complete/Reset, and a Wipe-All control. All writes work
 // online or offline (DB writes); they take effect on the player's next login.
 // ---------------------------------------------------------------------------
-const JOURNEY_PAGE_SIZE = 50
-type JourneyFilter = 'all' | 'done' | 'incomplete' | 'revealed' | 'reward'
-
 export function JourneySection({ player, canWrite, demo, refreshKey, flash, onChanged }: SectionProps) {
   const [nodes, setNodes] = useState<JourneyNode[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [filter, setFilter] = useState<JourneyFilter>('all')
   const isOnline = (player.online_status || '').toLowerCase() === 'online'
-  const [search, setSearch] = useState('')
-  const [page, setPage] = useState(0)
   const [tick, setTick] = useState(0)
 
   useEffect(() => {
@@ -4084,32 +4079,6 @@ export function JourneySection({ player, canWrite, demo, refreshKey, flash, onCh
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [player.account_id, demo, refreshKey, tick])
-
-  const counts = useMemo(() => ({
-    all: nodes.length,
-    done: nodes.filter(n => n.is_complete).length,
-    incomplete: nodes.filter(n => !n.is_complete).length,
-    revealed: nodes.filter(n => n.is_revealed).length,
-    reward: nodes.filter(n => n.has_pending_reward).length,
-  }), [nodes])
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return nodes.filter(n => {
-      if (filter === 'done' && !n.is_complete) return false
-      if (filter === 'incomplete' && n.is_complete) return false
-      if (filter === 'revealed' && !n.is_revealed) return false
-      if (filter === 'reward' && !n.has_pending_reward) return false
-      if (q && !n.node_id.toLowerCase().includes(q)) return false
-      return true
-    })
-  }, [nodes, filter, search])
-
-  useEffect(() => { setPage(0) }, [filter, search])
-
-  const pageCount = Math.max(1, Math.ceil(filtered.length / JOURNEY_PAGE_SIZE))
-  const pageClamped = Math.min(page, pageCount - 1)
-  const pageRows = filtered.slice(pageClamped * JOURNEY_PAGE_SIZE, (pageClamped + 1) * JOURNEY_PAGE_SIZE)
 
   const run = async (fn: () => Promise<{ message: string }>) => {
     setBusy(true); setErr(null)
@@ -4142,34 +4111,13 @@ export function JourneySection({ player, canWrite, demo, refreshKey, flash, onCh
     void run(() => resetJourney(player.account_id))
   }
 
-  if (loading) return <Loading label="Loading journey…" />
-
-  const tabs: Array<{ id: JourneyFilter; label: string; n: number }> = [
-    { id: 'all', label: 'All', n: counts.all },
-    { id: 'done', label: 'Done', n: counts.done },
-    { id: 'incomplete', label: 'Incomplete', n: counts.incomplete },
-    { id: 'revealed', label: 'Revealed', n: counts.revealed },
-    { id: 'reward', label: 'Reward', n: counts.reward },
-  ]
-
-  return (
-    <div className="space-y-3">
-      {err && <ErrorBox msg={err} />}
-
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap gap-1">
-          {tabs.map(t => (
-            <button key={t.id} type="button" onClick={() => setFilter(t.id)}
-              className={`px-2.5 py-1 rounded-md text-xs border transition-colors ${filter === t.id ? 'bg-ibad/20 border-ibad/50 text-text' : 'bg-surface-2 border-border text-text-muted hover:text-text'}`}>
-              {t.label} <span className="text-text-dim">({fmtNum(t.n)})</span>
-            </button>
-          ))}
-        </div>
-        <div className="flex-1 min-w-[160px]">
-          <input type="text" value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Search node id…"
-            className="w-full px-3 py-1.5 rounded-lg bg-surface-2 border border-border text-text text-sm focus:outline-none focus:ring-2 focus:ring-ibad focus:border-ibad/50" />
-        </div>
+  return <JourneyNodesBrowser
+    key={player.account_id}
+    nodes={nodes}
+    loading={loading}
+    err={err}
+    emptyMessage={demo ? 'Journey browsing is unavailable in demo mode.' : 'No journey nodes recorded for this player yet.'}
+    actions={<>
         {canWrite && (
           <button type="button" className="btn-secondary shrink-0 text-xs" disabled={busy || isOnline}
             title={isOnline ? 'Player must be offline' : 'Reset story, faction, Codex and Fremen rewards after NPE; keep skills and point balances'}
@@ -4183,60 +4131,22 @@ export function JourneySection({ player, canWrite, demo, refreshKey, flash, onCh
             <Icon name="RefreshCw" size={12} /> Reset All
           </button>
         )}
+    </>}
+    renderActions={n => canWrite && (
+      <div className="flex items-center gap-1 shrink-0">
+        <button type="button" className="btn-secondary text-[11px] px-2 py-1" disabled={busy}
+          onClick={() => void run(() => completeJourneyNode(player.account_id, n.node_id))}
+          title={n.is_complete ? 'Re-apply completion + reward tags' : 'Complete this node + subtree'}>
+          <Icon name="Check" size={11} /> {n.is_complete ? 'Re-do' : 'Complete'}
+        </button>
+        <button type="button" className="btn-secondary text-[11px] px-2 py-1" disabled={busy}
+          onClick={() => void run(() => resetJourneyNode(player.account_id, n.node_id))}
+          title="Reset this node + subtree">
+          <Icon name="RotateCcw" size={11} /> Reset
+        </button>
       </div>
-
-      {nodes.length === 0 ? (
-        <EmptyBox msg={demo ? 'Journey browsing is unavailable in demo mode.' : 'No journey nodes recorded for this player yet.'} />
-      ) : filtered.length === 0 ? (
-        <EmptyBox msg="No nodes match the current filter." />
-      ) : (
-        <>
-          <div className="space-y-1">
-            {pageRows.map(n => (
-              <div key={n.node_id} className="card px-3 py-2 flex items-center gap-2">
-                <span className="flex-1 min-w-0 font-mono text-xs text-text truncate" title={n.node_id}>{n.node_id}</span>
-                <div className="flex items-center gap-1 shrink-0">
-                  {n.is_complete && <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-success/20 text-success border border-success/40">Done</span>}
-                  {n.is_revealed && <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-info/20 text-info border border-info/40">Rev</span>}
-                  {n.has_pending_reward && <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-warning/20 text-warning border border-warning/40">Reward</span>}
-                </div>
-                {canWrite && (
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button type="button" className="btn-secondary text-[11px] px-2 py-1" disabled={busy}
-                      onClick={() => void run(() => completeJourneyNode(player.account_id, n.node_id))}
-                      title={n.is_complete ? 'Re-apply completion + reward tags' : 'Complete this node + subtree'}>
-                      <Icon name="Check" size={11} /> {n.is_complete ? 'Re-do' : 'Complete'}
-                    </button>
-                    <button type="button" className="btn-secondary text-[11px] px-2 py-1" disabled={busy}
-                      onClick={() => void run(() => resetJourneyNode(player.account_id, n.node_id))}
-                      title="Reset this node + subtree">
-                      <Icon name="RotateCcw" size={11} /> Reset
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-
-          {pageCount > 1 && (
-            <div className="flex items-center justify-between text-xs text-text-dim">
-              <span>{fmtNum(filtered.length)} node(s) · page {pageClamped + 1} of {pageCount}</span>
-              <div className="flex gap-1">
-                <button type="button" className="btn-secondary px-2 py-1" disabled={pageClamped <= 0}
-                  onClick={() => setPage(p => Math.max(0, p - 1))}>
-                  <Icon name="ChevronLeft" size={13} />
-                </button>
-                <button type="button" className="btn-secondary px-2 py-1" disabled={pageClamped >= pageCount - 1}
-                  onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}>
-                  <Icon name="ChevronRight" size={13} />
-                </button>
-              </div>
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  )
+    )}
+  />
 }
 
 // Re-export the section component type for the tab shell.

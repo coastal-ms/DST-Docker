@@ -1214,19 +1214,13 @@ export function GameConfig({ children, playerFile, showFile = true, mode = 'stan
       // If m_TaskGoalAmount was in this save, DST also rewrote the current
       // Landsraad term's goal_amount for every House row — surface the result.
       const lg = out.landsraadGoalApply
-      if (lg) {
-        if (lg.ok && !lg.skipped && lg.message) {
-          msg += ` Landsraad: ${lg.message}`
-        } else if (lg.ok && lg.skipped && lg.message) {
-          msg += ` Landsraad: ${lg.message}`
-        } else if (!lg.ok && lg.error) {
-          msg += ` (Landsraad live-goal apply failed: ${lg.error}; INI saved OK, next term will pick it up.)`
-        }
-
-      }
-      setSavedMsg(msg)
+      const notice = lg?.ok ? lg.message : lg?.error ? `Landsraad goal saved. The current term could not update. ${lg.error}` : undefined
+      if (notice) msg += ` ${notice}`
       if (localSaved) msg += ' Required local compatibility entries were also saved and backed up.'
       setSavedMsg(msg)
+      if (dockerEdition) {
+        return { notice, needsPlayerIni: Boolean(out.clientApply?.items.length) }
+      }
     } catch (err) {
       setSavedMsg(null)
       setSaveError(err instanceof Error ? err.message : String(err))

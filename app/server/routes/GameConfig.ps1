@@ -443,16 +443,16 @@ Register-DuneRoute -Method PUT -Path '/api/gameconfig' -Handler {
         # otherwise keep its original goal). Best-effort: any failure attaches a
         # note to the response instead of failing the whole INI save.
         $landsraadApply = $null
-        $goalUpdate = $structured | Where-Object { $_.key -eq 'm_TaskGoalAmount' } | Select-Object -Last 1
-        if ($goalUpdate -and -not [string]::IsNullOrWhiteSpace("$($goalUpdate.value)")) {
+        $goalUpdate = $structured | Where-Object { $_.key -eq 'm_TaskGoalAmount' -and $_.section -eq $script:DuneGcSecLandsraad -and $_.file -eq 'game' } | Select-Object -Last 1
+        if ($goalUpdate -and -not $goalUpdate['remove'] -and -not [string]::IsNullOrWhiteSpace("$($goalUpdate.value)")) {
             try {
-                $goalVal = 0L
                 $dbl = 0.0
-                if ([double]::TryParse("$($goalUpdate.value)", [ref]$dbl)) {
-                    $goalVal = [long][math]::Floor($dbl)
+                if ([double]::TryParse("$($goalUpdate.value)", [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$dbl) -and
+                    $dbl -ge 0 -and $dbl -le [int]::MaxValue) {
+                    $landsraadApply = Set-DuneLandsraadCurrentTermGoal -Ip $ctx.ip -Goal ([long][math]::Floor($dbl))
+                } else {
+                    $landsraadApply = @{ ok = $false; error = 'Task Goal Amount is outside the live database range.' }
                 }
-                if ($goalVal -lt 0) { $goalVal = 0 }
-                $landsraadApply = Set-DuneLandsraadCurrentTermGoal -Ip $ctx.ip -Goal $goalVal
             } catch {
                 $landsraadApply = @{ ok = $false; error = "landsraad apply: $($_.Exception.Message)" }
             }
