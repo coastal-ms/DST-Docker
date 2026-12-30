@@ -709,6 +709,10 @@ def prepare_connections(state,engine):
             entry=entries[component]
         observed=engine.assert_owned(entry['id'],state['id'],component)
         if observed['State']['Status'] in {'created','exited'}:
+            try:
+                engine.install_default_rabbitmq_cli_profile(entry['id'], state['id'], component)
+            except EngineError:
+                print(f'Could not apply the lighter health check to {component}. Keeping its current check.', flush=True)
             engine.lifecycle(entry['id'],state['id'],'start')
     return public_state(state,engine)
 

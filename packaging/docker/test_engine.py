@@ -36,6 +36,39 @@ class AtlasBudgetTests(unittest.TestCase):
             self.assertEqual(request.call_count,3)
 
 
+class RabbitMQCliProfileTests(unittest.TestCase):
+    def test_stopped_stock_broker_gets_default_only_when_env_file_is_absent(self):
+        for status in (200, 404):
+            with self.subTest(archive_status=status):
+                client = engine.Engine()
+                observed = {'State': {'Status': 'exited'},
+                            'Config': {'Healthcheck': {'Test': list(engine.RABBITMQ_PING)}}}
+                with patch.object(client, 'assert_owned', return_value=observed), \
+                        patch.object(engine, 'EngineConnection') as connection, \
+                        patch.object(client, 'upload_component_files') as upload:
+                    connection.return_value.getresponse.return_value.status = status
+                    self.assertEqual(client.install_default_rabbitmq_cli_profile('broker', 'world', 'rmq-game'),
+                                     status == 404)
+                    path = engine.RABBITMQ_CLI_ENV_PATH
+                    connection.return_value.request.assert_called_once_with(
+                        'HEAD', '/containers/broker/archive?path=/' + path)
+                    if status == 404:
+                        upload.assert_called_once_with('broker', 'world', 'rmq-game',
+                                                       {path: {'data': engine.RABBITMQ_CLI_ENV}})
+                    else:
+                        upload.assert_not_called()
+
+    def test_running_and_custom_health_checks_are_left_alone(self):
+        client = engine.Engine()
+        for state, test in (('running', list(engine.RABBITMQ_PING)), ('exited', ['NONE'])):
+            with self.subTest(state=state, test=test):
+                observed = {'State': {'Status': state}, 'Config': {'Healthcheck': {'Test': test}}}
+                with patch.object(client, 'assert_owned', return_value=observed), \
+                        patch.object(engine, 'EngineConnection') as connection:
+                    self.assertFalse(client.install_default_rabbitmq_cli_profile('broker', 'world', 'rmq-admin'))
+                    connection.assert_not_called()
+
+
 class RecordingEngine(engine.Engine):
     def __init__(self, labels=None): self.calls=[]; self.labels=labels or {}
     def request(self, method, path, body=None, expected=None, timeout=30):
