@@ -3,6 +3,16 @@ import ipaddress
 import subprocess
 
 
+RABBITMQ_CLI_ENV_PATH = 'etc/rabbitmq/rabbitmq-env.conf'
+RABBITMQ_PING = ('CMD', 'rabbitmq-diagnostics', '-q', 'ping')
+RABBITMQ_CLI_ENV = """# DST RabbitMQ health check CLI defaults.
+# Keep the broker runtime and other diagnostic commands on their usual settings.
+if [ "${0##*/}" = rabbitmq-diagnostics ] && [ "$#" -eq 2 ] && [ "$1" = -q ] && [ "$2" = ping ]; then
+    export RABBITMQ_CTL_ERL_ARGS="${RABBITMQ_CTL_ERL_ARGS:-${CTL_ERL_ARGS:-}} +S 1:1 +SDcpu 1:1 +SDio 1 +A 1 +sbwt none +sbwtdcpu none +sbwtdio none"
+fi
+"""
+
+
 def ensure_tls(root,hostname,address):
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
     manifest=root/'identity'
@@ -48,6 +58,7 @@ def queue_spec(component,plan,template,tls):
     files={
         'etc/rabbitmq/rabbitmq.conf':{'data':config},
         'etc/rabbitmq/enabled_plugins':{'data':'['+','.join(plugins)+'].\n'},
+        RABBITMQ_CLI_ENV_PATH:{'data':RABBITMQ_CLI_ENV},
     }
     ports=[{'container':5672,'host':plan['ports'][component],'ip':'127.0.0.1' if role=='admin' else '0.0.0.0'}]
     if role=='game':
@@ -58,5 +69,5 @@ def queue_spec(component,plan,template,tls):
                            'RABBITMQ_DEFAULT_USER':'dst-unused','RABBITMQ_DEFAULT_PASS':'disabled-by-http-auth'},
             'ports':ports,'files':files,
             'volumes':[{'name':plan['names'][component]+'-data','target':'/var/lib/rabbitmq'}],
-            'health':{'Test':['CMD','rabbitmq-diagnostics','-q','ping'],'Interval':10_000_000_000,
+            'health':{'Test':list(RABBITMQ_PING),'Interval':10_000_000_000,
                       'Timeout':5_000_000_000,'Retries':12,'StartPeriod':20_000_000_000}}

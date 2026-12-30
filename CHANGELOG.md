@@ -1,5 +1,9 @@
 # DST Docker changelog
 
+## [17.0.7]
+
+- Reduce CPU spikes from RabbitMQ health checks while hosting and playing on the same PC. Existing brokers pick up the change on their next managed battlegroup start.
+
 ## [17.0.6]
 
 - Choose whether players can restore stored bases across allowed maps in the same battlegroup.

@@ -12,6 +12,7 @@ import hashlib
 import os
 from urllib.parse import quote
 from pathlib import Path
+from connection_services import RABBITMQ_CLI_ENV, RABBITMQ_CLI_ENV_PATH, RABBITMQ_PING
 
 
 def atlas_reader_quota(readers=3):
@@ -921,6 +922,34 @@ class Engine:
         previous_name='dst-'+project+'-'+component+'-previous-'+secrets.token_hex(4)
         self.request('POST','/containers/'+identifier+'/rename?name='+previous_name)
         return previous_name
+
+    def install_default_rabbitmq_cli_profile(self, identifier, project, component):
+        if component not in {'rmq-admin', 'rmq-game'}:
+            raise ValueError('Only owned RabbitMQ brokers support this profile.')
+        observed = self.assert_owned(identifier, project, component)
+        if observed['State']['Status'] not in {'created', 'exited'}:
+            return False
+        if (observed['Config'].get('Healthcheck') or {}).get('Test') != list(RABBITMQ_PING):
+            return False
+
+        # Keep an operator-provided RabbitMQ environment file intact.
+        connection = EngineConnection()
+        try:
+            path = quote('/' + RABBITMQ_CLI_ENV_PATH, safe='/')
+            connection.request('HEAD', '/containers/' + identifier + '/archive?path=' + path)
+            status = connection.getresponse().status
+        except (OSError, http.client.HTTPException) as error:
+            raise EngineError('Could not check the broker CLI environment file.') from error
+        finally:
+            connection.close()
+        if status == 200:
+            return False
+        if status != 404:
+            raise EngineError('Could not check the broker CLI environment file.')
+
+        self.upload_component_files(identifier, project, component,
+                                    {RABBITMQ_CLI_ENV_PATH: {'data': RABBITMQ_CLI_ENV}})
+        return True
 
     def read_game_defaults(self,identifier,project):
         self.assert_owned(identifier,project,'game-1')
