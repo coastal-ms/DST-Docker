@@ -9,6 +9,22 @@ BeforeAll {
     function Invoke-DuneSqlQuery {param($Ip,$Sql,$ReadOnly,$MaxRows,$TimeoutSec,[switch]$Bulk)}
 }
 Describe 'Native contract catalog payload' {
+    It 'keeps one ending and dismisses the opening item on Docker' -ForEach @('poison','no-poison') {
+        $ending=$script:WarProfiteerEndings[$_]
+        $result=Get-DuneDockerContractPayload -ContractIds @($ending.Substring(6)) -PreserveFactionStanding
+        $result.ok | Should -BeTrue
+        $result.payload.war_profiteer | Should -BeExactly $_
+        $result.payload.short_names | Should -Contain $script:WarProfiteerStart.Substring(6)
+        $result.payload.short_names | Should -Contain $ending.Substring(6)
+        $result.payload['remove'] | Should -Contain ('Contract.Tracking.Completed.'+$script:WarProfiteerStart.Substring(6))
+        $result.payload.bumps.Count | Should -Be 0
+        $sql=Get-DuneDockerContractSql -AccountId 17 -Payload $result.payload
+        $sql.IndexOf('The War Profiteer decision changed') | Should -BeGreaterThan $sql.IndexOf('FOR UPDATE')
+        $sql.IndexOf('The War Profiteer decision changed') | Should -BeLessThan $sql.IndexOf('PERFORM dune.update_player_tags')
+    }
+    It 'rejects both finales before creating a Docker write' {
+        (Get-DuneDockerContractPayload -ContractIds @($script:WarProfiteerEndings.Values)).ok | Should -BeFalse
+    }
     It 'canonicalizes aliases and case variants while deduplicating contracts and completion tags' {
         $result=Get-DuneDockerContractPayload -ContractIds @('arrakeen_banquet_01','DA_CT_Arrakeen_Banquet_01')
         $result.ok|Should -BeTrue

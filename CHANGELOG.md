@@ -1,5 +1,12 @@
 # DST Docker changelog
 
+## [17.0.7.1]
+
+- Paste item lists from the Dune Awakening Database directly into Give Package. Keep the original names and x quantities, then review before saving.
+- Reduce CPU usage and speed up automatic refreshes while the Docker management page is open.
+- Restore missing Atreides and Harkonnen vendor unlocks by changing or reapplying your faction rank.
+- Choose how to finish The War Profiteer or keep your existing decision. Clear or restore the stuck Atreides journal card after sparing Ambrose.
+
 ## [17.0.7]
 
 - Reduce CPU spikes from RabbitMQ health checks while hosting and playing on the same PC. Existing brokers pick up the change on their next managed battlegroup start.

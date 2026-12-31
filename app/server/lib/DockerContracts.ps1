@@ -31,6 +31,16 @@ function Get-DuneDockerContractPayload {
     }
     $payload=@{add=@();remove=@();skills=@($skills);bumps=$bumps;
       contracts=@($names);short_names=@($names | ForEach-Object {if($_.StartsWith('DA_CT_',[StringComparison]::OrdinalIgnoreCase)){$_.Substring(6)}else{$_}})}
+    if (-not $Reverse) {
+        $endings = @($script:WarProfiteerEndings.Keys | Where-Object { $names.Contains($script:WarProfiteerEndings[$_]) })
+        if ($endings.Count -gt 1) { return @{ok=$false;error='Choose only one War Profiteer ending.'} }
+        if ($endings.Count) {
+            $payload.short_names += $script:WarProfiteerStart.Substring(6)
+            $payload.war_profiteer = $endings[0]
+        } elseif ($names.Contains($script:WarProfiteerStart)) {
+            $payload.war_profiteer = 'opening'
+        }
+    }
     if($Reverse){$payload.remove=@($tags)}else{$payload.add=@($tags);$payload.remove=@($remove)}
     return @{ok=$true;payload=$payload}
 }
@@ -92,6 +102,25 @@ BEGIN
  WHERE account_id=__ACCOUNT__::bigint AND character_state='Active' FOR UPDATE;
  IF selected.online_status IS DISTINCT FROM 'Offline' THEN RAISE EXCEPTION 'The character must finish logging out and show Offline before changing contracts.'; END IF;
  SELECT * INTO STRICT pawn FROM dune.actors WHERE id=selected.player_pawn_id AND owner_account_id=selected.account_id FOR UPDATE;
+ -- Recheck the decision under the character lock before touching any tags or items.
+ IF requested ? 'war_profiteer' AND EXISTS (
+   SELECT 1 FROM (
+     SELECT CASE WHEN tag IN ('DialogueFlags.Factions.UsedPoison','Contract.Tracking.FactionStory.HideAmbroseLucifera',
+            'Contract.Tracking.Completed.Fac_Atre_Rank03_09_Ambrose_P2_UsedPoison') THEN 'poison' ELSE 'no-poison' END AS choice
+       FROM dune.player_tags WHERE character_id=selected.id AND tag IN (
+         'DialogueFlags.Factions.DidNotUsePoison','DialogueFlags.Factions.DidNotUsePoisonComplete',
+         'DialogueFlags.Factions.UsedPoison','Contract.Tracking.FactionStory.HideAmbroseLucifera',
+         'Contract.Tracking.Completed.Fac_Atre_Rank03_08_Ambrose_P2_DidNotUsePoison',
+         'Contract.Tracking.Completed.Fac_Atre_Rank03_09_Ambrose_P2_UsedPoison')
+     UNION ALL
+     SELECT CASE WHEN i.stats #>> '{FContractItemStats,1,ContractName,Name}' =
+           'Fac_Atre_Rank03_09_Ambrose_P2_UsedPoison' THEN 'poison' ELSE 'no-poison' END
+       FROM dune.items i JOIN dune.inventories inv ON inv.id=i.inventory_id
+       WHERE inv.actor_id=pawn.id AND inv.inventory_type=29 AND i.template_id='ContractItem'
+         AND i.stats #>> '{FContractItemStats,1,ContractName,Name}' IN
+           ('Fac_Atre_Rank03_08_Ambrose_P2_DidNotUsePoison','Fac_Atre_Rank03_09_Ambrose_P2_UsedPoison')
+   ) saved WHERE choice <> requested->>'war_profiteer'
+ ) THEN RAISE EXCEPTION 'The War Profiteer decision changed. Refresh and retry.'; END IF;
  __STORY__
  SELECT COALESCE(array_agg(value),ARRAY[]::text[]) INTO additions FROM jsonb_array_elements_text(requested->'add');
  SELECT COALESCE(array_agg(value),ARRAY[]::text[]) INTO removals FROM jsonb_array_elements_text(requested->'remove');

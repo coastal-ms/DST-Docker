@@ -100,6 +100,7 @@ function Register-DuneRoute {
         SourceFile = $sourceFile
         Classification = $null
     }) | Out-Null
+    $script:DuneRouteClassificationsReady = $false
 }
 
 function Test-DuneLocalOnlyRequest {
@@ -271,6 +272,7 @@ function Register-DuneWebSocket {
         SourceFile = $sourceFile
         Classification = $null
     }) | Out-Null
+    $script:DuneRouteClassificationsReady = $false
 }
 
 function New-DuneDispatchPrincipal {
