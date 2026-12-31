@@ -135,7 +135,7 @@ function Convert-DuneRepToTier {
     if ($Rep -ge $script:DuneFactionRepCap) { return 20 }
     $tier = 0
     for ($i = 1; $i -le 19; $i++) {
-        if ($Rep -ge $script:DuneFactionTierThresholds[$i]) { $tier = $i }
+        if ($Rep -gt $script:DuneFactionTierThresholds[$i]) { $tier = $i }
         else { break }
     }
     return $tier
@@ -159,6 +159,63 @@ FROM (
 WHERE a.id = {0}::bigint;
 '@
 
+# Each threshold is the previous rank's inclusive maximum. Only 0..5 have
+# gameplay tags. Higher ranks still need the cumulative lower vendor unlocks.
+function Get-DuneFactionTierTagChanges {
+    param([ValidateSet('Atreides','Harkonnen')][string]$FactionName, [int]$Tier)
+    $add = @()
+    $remove = @()
+    for ($i = 0; $i -le 5; $i++) {
+        $tag = "Faction.$FactionName.Tier$i"
+        if ($i -le $Tier) { $add += $tag } else { $remove += $tag }
+    }
+    return @{add=$add; remove=$remove}
+}
+
+function New-DuneFactionTransaction {
+    param([long]$AccountId, [long]$ControllerId, [string]$Body)
+    if ($Body.Contains('$faction$')) { throw 'Invalid faction transaction.' }
+    $Body = @"
+DO `$faction`$
+BEGIN
+    PERFORM 1 FROM dune.encrypted_player_state WHERE account_id=$AccountId::bigint AND character_state='Active'
+        AND player_controller_id=$ControllerId::bigint AND online_status::text='Offline' FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'The selected character must be offline before changing faction standing.'; END IF;
+    $Body
+END;
+`$faction`$;
+"@
+    return "BEGIN;`n$Body`nCOMMIT;"
+}
+
+function Invoke-DuneAlignedFactionStanding {
+    param([string]$Ip, [long]$AccountId, [long]$ControllerId, [int]$FactionId, [int]$Rep, [int]$ExpectedRep)
+    $name = Get-DuneFactionDisplayName $FactionId
+    $changes = Get-DuneFactionTierTagChanges -FactionName $name -Tier (Convert-DuneRepToTier $Rep)
+    $add = ConvertTo-DunePgTextArray $changes.add
+    $remove = ConvertTo-DunePgTextArray $changes.remove
+    $compSql = Get-DuneFactionComponentUpsertSql -ActorId $ControllerId -FactionName $name -Rep $Rep
+    $compare = if ($PSBoundParameters.ContainsKey('ExpectedRep')) {
+        "IF COALESCE((SELECT reputation_amount FROM dune.player_faction_reputation WHERE actor_id=$ControllerId::bigint AND faction_id=$FactionId::smallint),0) <> $ExpectedRep THEN RAISE EXCEPTION 'Faction reputation changed. Refresh and retry.'; END IF;"
+    }
+    $body = @"
+IF NOT EXISTS (SELECT 1 FROM dune.player_state ps JOIN dune.player_faction f ON f.actor_id=ps.player_controller_id
+    WHERE ps.account_id=$AccountId::bigint AND ps.player_controller_id=$ControllerId::bigint AND f.faction_id=$FactionId::smallint)
+    THEN RAISE EXCEPTION 'The selected faction membership changed. Refresh and retry.'; END IF;
+$compare
+PERFORM dune.set_player_faction_reputation($ControllerId::bigint, $FactionId::smallint, $Rep::integer);
+$compSql
+PERFORM dune.update_player_tags($AccountId::bigint, $add, $remove);
+IF (SELECT count(*) FROM dune.player_tags t JOIN dune.player_state ps ON ps.id=t.character_id
+    WHERE ps.player_controller_id=$ControllerId::bigint AND t.tag=ANY($add)) <> $($changes.add.Count)
+    OR EXISTS (SELECT 1 FROM dune.player_tags t JOIN dune.player_state ps ON ps.id=t.character_id
+    WHERE ps.player_controller_id=$ControllerId::bigint AND t.tag=ANY($remove))
+    THEN RAISE EXCEPTION 'Faction vendor unlock verification failed.'; END IF;
+"@
+    $tx = New-DuneFactionTransaction -AccountId $AccountId -ControllerId $ControllerId -Body $body
+    return Invoke-DuneSqlQuery -Ip $Ip -Sql $tx -ReadOnly $false -MaxRows 1 -TimeoutSec 30
+}
+
 function Invoke-DunePlayerGiveFactionRep {
     param([string]$Ip, [long]$ActorId, [int]$FactionId, [int]$Delta)
     if ($ActorId -le 0) { return @{ ok = $false; error = 'actor_id is required.' } }
@@ -167,7 +224,7 @@ function Invoke-DunePlayerGiveFactionRep {
     }
     # actor_id here is the player_controller_id (webui sends p.controller_id).
     $accSql = "SELECT COALESCE(account_id, 0)::text AS aid FROM dune.player_state WHERE player_controller_id = $ActorId::bigint LIMIT 1;"
-    $ar = Invoke-DuneSqlQuery -Ip $Ip -Sql $accSql -ReadOnly $true -MaxRows 1 -TimeoutSec 10
+    $ar = Invoke-DuneSqlQuery -Ip $Ip -ReadOnly $true -Sql $accSql -MaxRows 1 -TimeoutSec 10
     if (-not $ar.ok) { return @{ ok = $false; error = "lookup account: $($ar.error)" } }
     $amaps = ConvertTo-DuneRowMaps -Result $ar
     $accountID = if ($amaps.Count -ge 1) { [int64](ConvertTo-DuneInt $amaps[0]['aid']) } else { 0 }
@@ -190,28 +247,18 @@ function Invoke-DunePlayerGiveFactionRep {
         # tactical drop), clamp to [0..cap], then write BOTH the reputation
         # table and the runtime-read FactionPlayerComponent so the change is
         # visible on next login (matches Reset Faction's dual-write pattern).
-        # No journey-node / tag ceremony — those are already applied.
+        # Repair vendor access without replaying recruitment or journeys.
         $factionName = Get-DuneFactionDisplayName $FactionId
         $curSql = "SELECT COALESCE(reputation_amount, 0)::text AS rep FROM dune.player_faction_reputation WHERE actor_id = $ActorId::bigint AND faction_id = $FactionId::smallint LIMIT 1;"
-        $cr = Invoke-DuneSqlQuery -Ip $Ip -Sql $curSql -ReadOnly $true -MaxRows 1 -TimeoutSec 10
+        $cr = Invoke-DuneSqlQuery -Ip $Ip -ReadOnly $true -Sql $curSql -MaxRows 1 -TimeoutSec 10
         if (-not $cr.ok) { return @{ ok = $false; error = "lookup current rep: $($cr.error)" } }
         $cmaps = ConvertTo-DuneRowMaps -Result $cr
         $current = if ($cmaps.Count -ge 1) { [int](ConvertTo-DuneInt $cmaps[0]['rep']) } else { 0 }
         $newRep = [long]$current + $Delta
         if ($newRep -lt 0) { $newRep = 0 }
         if ($newRep -gt $script:DuneFactionRepCap) { $newRep = $script:DuneFactionRepCap }
-        $compSql = Get-DuneFactionComponentUpsertSql -ActorId $ActorId -FactionName $factionName -Rep $newRep
-        $tx = @"
-BEGIN;
-SELECT dune.set_player_faction_reputation($ActorId::bigint, $FactionId::smallint, $newRep::integer);
-$compSql
-COMMIT;
-"@
-        $r = Invoke-DuneSqlQuery -Ip $Ip -Sql $tx -ReadOnly $false -MaxRows 1 -TimeoutSec 30
-        if (-not $r.ok) {
-            Invoke-DuneSqlQuery -Ip $Ip -Sql 'ROLLBACK;' -ReadOnly $false -MaxRows 1 -TimeoutSec 5 | Out-Null
-            return @{ ok = $false; error = "give-faction-rep tx: $($r.error)" }
-        }
+        $r = Invoke-DuneAlignedFactionStanding -Ip $Ip -AccountId $accountID -ControllerId $ActorId -FactionId $FactionId -Rep $newRep -ExpectedRep $current
+        if (-not $r.ok) { return @{ ok = $false; error = "give-faction-rep tx: $($r.error)" } }
         $tier = Convert-DuneRepToTier $newRep
         $tierName = Get-DuneFactionTierName $FactionId $tier
         return @{
@@ -228,7 +275,7 @@ COMMIT;
     $newRep = $Delta
     if ($newRep -lt 0) { $newRep = 0 }
     if ($newRep -gt $script:DuneFactionRepCap) { $newRep = $script:DuneFactionRepCap }
-    return Invoke-DuneEstablishFactionMembership -Ip $Ip -ControllerId $ActorId -AccountId $accountID -FactionId $FactionId -Rep $newRep
+    return Invoke-DuneEstablishFactionMembership -Ip $Ip -ControllerId $ActorId -AccountId $accountID -FactionId $FactionId -Rep $newRep -RequireUnaligned
 }
 
 # ----- Set Faction Tier ----------------------------------------------------
@@ -240,7 +287,7 @@ function Invoke-DunePlayerSetFactionTier {
         return @{ ok = $false; error = 'Faction standing can only be set for Atreides or Harkonnen.' }
     }
     $accSql = "SELECT COALESCE(account_id, 0)::text AS aid FROM dune.player_state WHERE player_controller_id = $ActorId::bigint LIMIT 1;"
-    $ar = Invoke-DuneSqlQuery -Ip $Ip -Sql $accSql -ReadOnly $true -MaxRows 1 -TimeoutSec 10
+    $ar = Invoke-DuneSqlQuery -Ip $Ip -ReadOnly $true -Sql $accSql -MaxRows 1 -TimeoutSec 10
     if (-not $ar.ok) { return @{ ok = $false; error = "lookup account: $($ar.error)" } }
     $amaps = ConvertTo-DuneRowMaps -Result $ar
     $accountID = if ($amaps.Count -ge 1) { [int64](ConvertTo-DuneInt $amaps[0]['aid']) } else { 0 }
@@ -257,23 +304,10 @@ function Invoke-DunePlayerSetFactionTier {
     if ($Tier -gt 0) { $rep = $rep + 1 }
 
     if ($aligned -eq $FactionId) {
-        # Already in the target faction — Set Faction Tier is an absolute
-        # write, so just update the rep table + FactionPlayerComponent to the
-        # tier threshold. No recruitment ceremony (nodes / tags / alignment
-        # are already applied).
+        # Reapplying an existing rank must also repair any missing vendor tags.
         $factionName = Get-DuneFactionDisplayName $FactionId
-        $compSql = Get-DuneFactionComponentUpsertSql -ActorId $ActorId -FactionName $factionName -Rep $rep
-        $tx = @"
-BEGIN;
-SELECT dune.set_player_faction_reputation($ActorId::bigint, $FactionId::smallint, $rep::integer);
-$compSql
-COMMIT;
-"@
-        $r = Invoke-DuneSqlQuery -Ip $Ip -Sql $tx -ReadOnly $false -MaxRows 1 -TimeoutSec 30
-        if (-not $r.ok) {
-            Invoke-DuneSqlQuery -Ip $Ip -Sql 'ROLLBACK;' -ReadOnly $false -MaxRows 1 -TimeoutSec 5 | Out-Null
-            return @{ ok = $false; error = "set-faction-tier tx: $($r.error)" }
-        }
+        $r = Invoke-DuneAlignedFactionStanding -Ip $Ip -AccountId $accountID -ControllerId $ActorId -FactionId $FactionId -Rep $rep
+        if (-not $r.ok) { return @{ ok = $false; error = "set-faction-tier tx: $($r.error)" } }
         $tierName = Get-DuneFactionTierName $FactionId $Tier
         return @{
             ok = $true
@@ -284,7 +318,7 @@ COMMIT;
         }
     }
 
-    return Invoke-DuneEstablishFactionMembership -Ip $Ip -ControllerId $ActorId -AccountId $accountID -FactionId $FactionId -Rep $rep
+    return Invoke-DuneEstablishFactionMembership -Ip $Ip -ControllerId $ActorId -AccountId $accountID -FactionId $FactionId -Rep $rep -RequireUnaligned
 }
 
 # ----- Landsraad scrip (auto-resolve non-Solari currency) ------------------

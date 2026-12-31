@@ -1193,11 +1193,13 @@ UPDATE dune.actors a SET properties = jsonb_set(
 function Get-DunePlayerAlignedFaction {
     param([string]$Ip, [long]$ControllerId)
     $sql = "SELECT faction_id::text AS fid FROM dune.player_faction WHERE actor_id = $ControllerId::bigint LIMIT 1;"
-    $r = Invoke-DuneSqlQuery -Ip $Ip -Sql $sql -ReadOnly $true -MaxRows 1 -TimeoutSec 10
-    if (-not $r.ok) { return 0 }
+    $r = Invoke-DuneSqlQuery -Ip $Ip -ReadOnly $true -Sql $sql -MaxRows 1 -TimeoutSec 10
+    if (-not $r.ok) { throw 'The selected faction alignment could not be verified.' }
     $maps = ConvertTo-DuneRowMaps -Result $r
     if ($maps.Count -eq 0) { return 0 }
-    return [int](ConvertTo-DuneInt $maps[0]['fid'])
+    $alignment = [int](ConvertTo-DuneInt $maps[0]['fid'])
+    if ($alignment -eq 3) { return 0 }
+    return $alignment
 }
 
 # Establishes FULL faction membership for an OFFLINE, currently-UNALIGNED player so
@@ -1207,7 +1209,7 @@ function Get-DunePlayerAlignedFaction {
 # recruiter quest stops re-offering), closing the gap where rep-only writes landed
 # on rows the game ignores. Atreides/Harkonnen only.
 function Invoke-DuneEstablishFactionMembership {
-    param([string]$Ip, [long]$ControllerId, [long]$AccountId, [int]$FactionId, [int]$Rep)
+    param([string]$Ip, [long]$ControllerId, [long]$AccountId, [int]$FactionId, [int]$Rep, [switch]$RequireUnaligned)
     if ($ControllerId -le 0) { return @{ ok = $false; error = 'controller id is required.' } }
     if ($AccountId   -le 0) { return @{ ok = $false; error = 'account id is required.' } }
     $recruit = Get-DuneFactionRecruitTags $FactionId
@@ -1239,26 +1241,29 @@ function Invoke-DuneEstablishFactionMembership {
         'DialogueFlags.Factions.SeenAnvilCinematic'
     )
     if ($tier -ge 19) { $allTags += 'Journey.LandsraadContractsUnlocked' }
-    for ($t = 0; $t -le 5; $t++) { $allTags += "Faction.$factionName.Tier$t" }
-    $tagsArr = ConvertTo-DunePgTextArray $allTags
+    $changes = Get-DuneFactionTierTagChanges -FactionName $factionName -Tier $tier
+    $tagsArr = ConvertTo-DunePgTextArray ($allTags + $changes.add)
+    $removeArr = ConvertTo-DunePgTextArray $changes.remove
 
     $compSql = Get-DuneFactionComponentUpsertSql -ActorId $ControllerId -FactionName $factionName -Rep $Rep
 
     # Single transaction: complete recruitment nodes, align, write tags, set rep on
     # the table, and upsert the FactionPlayerComponent entry the game reads at login.
-    $tx = @"
-BEGIN;
-SELECT dune.complete_journey_story_nodes_for_player('$safeFls'::text, $nodesArr);
-SELECT dune.change_player_faction($ControllerId::bigint, $FactionId::smallint, 3::smallint, NOW()::timestamp)
-WHERE NOT EXISTS (SELECT 1 FROM dune.player_faction WHERE actor_id=$ControllerId::bigint AND faction_id=$FactionId::smallint);
-SELECT dune.update_player_tags($AccountId::bigint, $tagsArr, ARRAY[]::text[]);
-SELECT dune.set_player_faction_reputation($ControllerId::bigint, $FactionId::smallint, $Rep::integer);
+    $scopeCheck = if ($RequireUnaligned) {
+        "IF EXISTS (SELECT 1 FROM dune.player_faction WHERE actor_id=$ControllerId::bigint AND faction_id NOT IN (0,3)) THEN RAISE EXCEPTION 'The selected faction membership changed. Refresh and retry.'; END IF;"
+    }
+    $body = @"
+IF NOT EXISTS (SELECT 1 FROM dune.player_state ps JOIN dune.accounts a ON a.id=ps.account_id WHERE ps.account_id=$AccountId::bigint AND ps.player_controller_id=$ControllerId::bigint AND a."user"='$safeFls') THEN RAISE EXCEPTION 'The selected character changed.'; END IF;
+$scopeCheck
+PERFORM dune.complete_journey_story_nodes_for_player('$safeFls'::text, $nodesArr);
+PERFORM dune.change_player_faction($ControllerId::bigint, $FactionId::smallint, 3::smallint, NOW()::timestamp);
+PERFORM dune.update_player_tags($AccountId::bigint, $tagsArr, $removeArr);
+PERFORM dune.set_player_faction_reputation($ControllerId::bigint, $FactionId::smallint, $Rep::integer);
 $compSql
-COMMIT;
 "@
+    $tx = New-DuneFactionTransaction -AccountId $AccountId -ControllerId $ControllerId -Body $body
     $r = Invoke-DuneSqlQuery -Ip $Ip -Sql $tx -ReadOnly $false -MaxRows 1 -TimeoutSec 90
     if (-not $r.ok) {
-        Invoke-DuneSqlQuery -Ip $Ip -Sql 'ROLLBACK;' -ReadOnly $false -MaxRows 1 -TimeoutSec 5 | Out-Null
         return @{ ok = $false; error = "establish-membership tx: $($r.error)" }
     }
 
@@ -1596,8 +1601,135 @@ SELECT
     return @{ ok = $true; message = $msg; faction = $fl; deep = [bool]$Deep; tags = $tagN; nodes = $nodeN; contracts = $contractN; lore = $loreN }
 }
 
+# War Profiteer has two mutually exclusive finales. The accepted item disappears
+# on completion, so consult the saved decision and completion flags as well.
+$script:WarProfiteerStart = 'DA_CT_Fac_Atre_Rank03_07_Ambrose_P1'
+$script:WarProfiteerEndings = @{
+    'no-poison' = 'DA_CT_Fac_Atre_Rank03_08_Ambrose_P2_DidNotUsePoison'
+    'poison' = 'DA_CT_Fac_Atre_Rank03_09_Ambrose_P2_UsedPoison'
+}
+
+function Resolve-DuneWarProfiteerEnding {
+    param([string]$Ip, [long]$AccountId, [string]$Choice)
+    $noPoison = $script:WarProfiteerEndings['no-poison']
+    $poison = $script:WarProfiteerEndings['poison']
+    $sql = @"
+SELECT 'DA_CT_' || (i.stats->'FContractItemStats'->1->'ContractName'->>'Name') AS contract_id
+FROM dune.items i JOIN dune.inventories inv ON inv.id=i.inventory_id
+JOIN dune.player_state ps ON ps.player_pawn_id=inv.actor_id
+WHERE ps.account_id=$AccountId::bigint AND inv.inventory_type=29 AND i.template_id='ContractItem'
+  AND i.stats->'FContractItemStats'->1->'ContractName'->>'Name' IN ('$($noPoison.Substring(6))', '$($poison.Substring(6))')
+UNION
+SELECT CASE WHEN t.tag IN ('DialogueFlags.Factions.UsedPoison', 'Contract.Tracking.Completed.$($poison.Substring(6))',
+                           'Contract.Tracking.FactionStory.HideAmbroseLucifera')
+            THEN '$poison' ELSE '$noPoison' END AS contract_id
+FROM dune.player_tags t JOIN dune.player_state ps ON ps.id=t.character_id
+WHERE ps.account_id=$AccountId::bigint AND t.tag IN (
+    'Contract.Tracking.Completed.$($noPoison.Substring(6))', 'Contract.Tracking.Completed.$($poison.Substring(6))',
+    'DialogueFlags.Factions.DidNotUsePoison', 'DialogueFlags.Factions.DidNotUsePoisonComplete',
+    'DialogueFlags.Factions.UsedPoison', 'Contract.Tracking.FactionStory.HideAmbroseLucifera');
+"@
+    $read = Invoke-DuneSqlQuery -Ip $Ip -Sql $sql -ReadOnly $true -MaxRows 2 -TimeoutSec 10
+    if (-not $read.ok -or $read.truncated -or 'contract_id' -notin $read.columns) {
+        return @{ok=$false;error="Could not check The War Profiteer ending. $($read.error)"}
+    }
+    $rows = ConvertTo-DuneRowMaps -Result $read
+    if ($rows.Count -gt 1) { return @{ok=$false;error='The character has conflicting War Profiteer endings.'} }
+    $ending = $script:WarProfiteerEndings[$Choice]
+    if ($rows.Count -eq 1) {
+        $saved = $rows[0]['contract_id']
+        if ($saved -notin $script:WarProfiteerEndings.Values -or ($ending -and $saved -ne $ending)) {
+            return @{ok=$false;error='The War Profiteer already has a different ending. Keep the recorded choice.'}
+        }
+        $ending = $saved
+    }
+    return @{ok=$true;contract=$ending}
+}
+
+# The journal reads the six completion tags separately from the no-poison
+# dialogue, Journey nodes and R3C milestones. Never change the story to hide a card.
+function Invoke-DuneWarProfiteerJournal {
+    param([string]$Ip, [long]$AccountId, [switch]$Restore)
+    $history = @(
+        foreach ($n in 1..4) { "Contract.Tracking.Completed.FactionStoryline.Atreides.Rank3.Contract$n" }
+        'Contract.Tracking.Completed.Fac_Atre_Rank03_10_MeetThufir'
+        'Contract.Tracking.Completed.Fac_Atre_Rank03_08_Ambrose_P2_DidNotUsePoison'
+    )
+    $entries = ConvertTo-DunePgTextArray $history
+    $required = ConvertTo-DunePgTextArray @(
+        'DialogueFlags.Factions.DidNotUsePoison','DialogueFlags.Factions.DidNotUsePoisonComplete',
+        'Faction.Atreides.Tier4','Contract.Tracking.FactionStory.R3C4Completed'
+    )
+    $excluded = ConvertTo-DunePgTextArray @(
+        'DialogueFlags.Factions.UsedPoison','Contract.Tracking.FactionStory.HideAmbroseLucifera',
+        'Contract.Tracking.Completed.Fac_Atre_Rank03_07_Ambrose_P1',
+        'Contract.Tracking.Completed.Fac_Atre_Rank03_09_Ambrose_P2_UsedPoison'
+    )
+    $scope = (Get-DuneDockerHostScope).key
+    $lookup = "SELECT id::text AS cid, online_status::text AS status FROM dune.encrypted_player_state WHERE account_id=$AccountId::bigint AND character_state='Active' LIMIT 2;"
+    $before = Invoke-DuneSqlQuery -Ip $Ip -ReadOnly $true -Sql $lookup -MaxRows 2 -TimeoutSec 15
+    $rows = ConvertTo-DuneRowMaps -Result $before
+    if (-not $before.ok -or $rows.Count -ne 1 -or $rows[0].status -cne 'Offline' -or [long]$rows[0].cid -le 0) {
+        return @{ok=$false;error='Log the selected character out before changing the journal.'}
+    }
+    $character = [long]$rows[0].cid
+    $backup = Invoke-DuneDockerSafetyBackup
+    if (-not $backup.ok -or -not $backup.path -or $backup.database_scope -cne $scope) {
+        return @{ok=$false;error='Could not verify the safety backup for this world. No journal changes made.'}
+    }
+    if ((Get-DuneDockerHostScope).key -cne $scope) { throw 'World changed after backup.' }
+    $action = if ($Restore) {
+        "INSERT INTO dune.player_tags(character_id,tag) SELECT $character,unnest(entries) ON CONFLICT DO NOTHING;"
+    } else {
+        "DELETE FROM dune.player_tags WHERE character_id=$character AND tag=ANY(entries);"
+    }
+    $targetCount = if ($Restore) { 6 } else { 0 }
+    $sql = @"
+DO `$journal`$
+DECLARE
+    entries text[] := $entries;
+    saved text[];
+    selected_pawn bigint;
+BEGIN
+    SELECT ps.player_pawn_id INTO STRICT selected_pawn FROM dune.encrypted_player_state ps
+    JOIN dune.player_faction f ON f.actor_id=ps.player_controller_id AND f.faction_id=1
+    WHERE ps.id=$character AND ps.account_id=$AccountId AND ps.character_state='Active' AND ps.online_status::text='Offline'
+    FOR UPDATE OF ps;
+    SELECT array_agg(tag ORDER BY tag) INTO saved FROM dune.player_tags WHERE character_id=$character;
+    IF selected_pawn IS NULL OR saved IS NULL OR NOT (saved @> $required) OR saved && $excluded
+       OR NOT EXISTS (SELECT 1 FROM dune.journey_story_node WHERE character_id=$character
+          AND story_node_id='DA_FQ_ClimbTheRanks.PoisonedSpice_Atreides.PunishTraitor.CompleteWarProfiteerContract'
+          AND complete_condition_state='true'::jsonb)
+       OR EXISTS (SELECT 1 FROM dune.items i JOIN dune.inventories inv ON inv.id=i.inventory_id
+          WHERE inv.actor_id=selected_pawn AND i.template_id='ContractItem'
+          AND starts_with(i.stats->'FContractItemStats'->1->'ContractName'->>'Name','Fac_Atre_Rank03_'))
+       THEN RAISE EXCEPTION 'Only a finished no-poison chain with no active stages can be changed.'; END IF;
+    IF saved && entries AND NOT (saved @> entries) THEN
+        RAISE EXCEPTION 'The chain has partial history. No entries changed.';
+    END IF;
+    $action
+    IF (SELECT count(*) FROM dune.player_tags WHERE character_id=$character AND tag=ANY(entries)) <> $targetCount
+       OR (SELECT array_agg(tag ORDER BY tag) FROM dune.player_tags WHERE character_id=$character AND NOT(tag=ANY(entries)))
+          IS DISTINCT FROM (SELECT array_agg(t ORDER BY t) FROM unnest(saved) t WHERE NOT(t=ANY(entries)))
+       THEN RAISE EXCEPTION 'Journal verification failed. Changes rolled back.'; END IF;
+END;
+`$journal`$;
+"@
+    $result = Invoke-DuneSqlQuery -Ip $Ip -Sql $sql -ReadOnly $false -MaxRows 1 -TimeoutSec 30
+    if (-not $result.ok) { return @{ok=$false;error=$result.error} }
+    $verb = if ($Restore) { 'Restored' } else { 'Cleared' }
+    return @{ok=$true;message="$verb Contractual Obligations history. Your no-poison choice is unchanged. Check the journal after login.";backup=$backup.path}
+}
+
 function Invoke-DunePlayerApplyProgressionPreset {
-    param([string]$Ip, [long]$AccountId, [string]$PresetId, [switch]$IncludeContracts)
+    param([string]$Ip, [long]$AccountId, [string]$PresetId, [switch]$IncludeContracts, [string]$WarProfiteer = 'auto')
+    if ($WarProfiteer -cin 'clear-journal','restore-journal' -and $IncludeContracts -and $PresetId -ceq 'faction_atreides_complete' -and $AccountId -gt 0) {
+        return Invoke-DuneWarProfiteerJournal -Ip $Ip -AccountId $AccountId -Restore:($WarProfiteer -ceq 'restore-journal')
+    }
+    if ($WarProfiteer -cne 'auto' -and (-not $IncludeContracts -or $PresetId -ne 'faction_atreides_complete' -or $WarProfiteer -cnotin $script:WarProfiteerEndings.Keys)) {
+        return @{ok=$false;error='Choose a valid War Profiteer ending with Atreides contracts.'}
+    }
+    $endingOpen = $false
     if ($AccountId -le 0) { return @{ ok = $false; error = 'account_id is required.' } }
     if (-not $PresetId) { return @{ ok = $false; error = 'preset_id is required.' } }
     $cat = Get-DuneProgressionPresetCatalog
@@ -1623,6 +1755,7 @@ function Invoke-DunePlayerApplyProgressionPreset {
         $factionContractPattern = "^DA_CT_Fac_${faction}_Rank[0-9]{2}(?:_|$)"
         $contracts = @($catalog.contractTags.Keys | Where-Object {
             $_ -match $factionContractPattern -and $_ -notmatch '_Betrayal|_Ambrose_P2_' -and
+            $_ -ne $script:WarProfiteerStart -and
             ($catalog.contractTags[$_] -or $catalog.contractRemoveTags[$_])
         } | Sort-Object)
         if (-not $contracts.Count) { return @{ ok = $false; error = 'Faction contract catalog is unavailable.' } }
@@ -1631,21 +1764,11 @@ function Invoke-DunePlayerApplyProgressionPreset {
         # The Janus Deception in either House requires Elara's shared Polar Sink contract.
         $contracts += 'DA_CT_PolarCap_Funnel_ElaraWaterWars'
 
-        # Ambrose has mutually exclusive outcomes. Include only the variant the character has accepted.
         if ($faction -eq 'Atre') {
-            $ambroseSql = @"
-SELECT DISTINCT 'DA_CT_' || (i.stats->'FContractItemStats'->1->'ContractName'->>'Name') AS contract_id
-FROM dune.items i JOIN dune.inventories inv ON inv.id=i.inventory_id
-JOIN dune.player_state ps ON ps.player_pawn_id=inv.actor_id
-WHERE ps.account_id=$AccountId::bigint AND inv.inventory_type=29 AND i.template_id='ContractItem'
-  AND i.stats->'FContractItemStats'->1->'ContractName'->>'Name' IN (
-      'Fac_Atre_Rank03_08_Ambrose_P2_DidNotUsePoison', 'Fac_Atre_Rank03_09_Ambrose_P2_UsedPoison');
-"@
-            $active = Invoke-DuneSqlQuery -Ip $Ip -Sql $ambroseSql -ReadOnly $true -MaxRows 2 -TimeoutSec 10
-            if (-not $active.ok) { return @{ ok = $false; error = "Read active faction contracts: $($active.error)" } }
-            $ambrose = ConvertTo-DuneRowMaps -Result $active
-            if ($ambrose.Count -gt 1) { return @{ ok = $false; error = 'The character has conflicting Ambrose contracts.' } }
-            if ($ambrose.Count -eq 1) { $contracts += [string]$ambrose[0]['contract_id'] }
+            $decision = Resolve-DuneWarProfiteerEnding -Ip $Ip -AccountId $AccountId -Choice $WarProfiteer
+            if (-not $decision.ok) { return $decision }
+            if ($decision.contract) { $contracts += $decision.contract }
+            else { $endingOpen = $true }
         }
     }
 
@@ -1700,7 +1823,9 @@ WHERE ps.account_id=$AccountId::bigint AND inv.inventory_type=29 AND i.template_
     $total = @($preset.nodes).Count + $contracts.Count
     $ok = $errs.Count -eq 0
     $msg = "Completed $completed/$(@($preset.nodes).Count) journey node(s), granted $totalRecipes recipe(s)."
-    if ($contracts.Count) { $msg += " Completed $contractsCompleted/$($contracts.Count) contract(s)." }
+    if ($endingOpen) {
+        $msg = "The War Profiteer is still open. Choose an ending to finish it. $msg Completed $contractsCompleted other contract stages."
+    } elseif ($contracts.Count) { $msg += " Completed $contractsCompleted/$($contracts.Count) contract(s)." }
     if ($npeNodes -gt 0) { $msg += " Applied the complete $npeNodes-node NPE skip state." }
     if ($errs.Count -gt 0) { $msg += " Failures: $($errs -join '; ')" }
     return @{
@@ -2671,13 +2796,35 @@ WHERE id = $pawnID::bigint;
 
 function Invoke-DunePlayerCompleteContracts {
     param([string]$Ip, [long]$AccountId, [string[]]$ContractIds, [switch]$PreserveFactionStanding)
-    if($env:DST_HOSTING_BACKEND -eq 'docker'){return Invoke-DuneDockerPlayerContracts -Ip $Ip -AccountId $AccountId -ContractIds $ContractIds -PreserveFactionStanding:$PreserveFactionStanding}
     if ($AccountId -le 0) { return @{ ok = $false; error = 'account_id is required.' } }
     if (-not $ContractIds -or $ContractIds.Count -eq 0) {
         return @{ ok = $false; error = 'contract_ids[] is required.' }
     }
 
     _Load-DuneTagsData
+    # Selecting a finale directly also clears Part 1. Validate both aliases
+    # and full IDs before changing tags or dismissing any contract.
+    $selected = @($ContractIds | ForEach-Object {
+        if ($script:DuneTagsData.contractAliases.ContainsKey($_)) { $script:DuneTagsData.contractAliases[$_] } else { $_ }
+    })
+    $finals = @($script:WarProfiteerEndings.Keys | Where-Object { $script:WarProfiteerEndings[$_] -in $selected })
+    if ($finals.Count -gt 1) { return @{ok=$false;error='Choose only one ending for The War Profiteer.'} }
+    if ($finals.Count -eq 1) {
+        $decision = Resolve-DuneWarProfiteerEnding -Ip $Ip -AccountId $AccountId -Choice $finals[0]
+        if (-not $decision.ok) { return $decision }
+        # Part 1 is a temporary contract. A completed save has only the
+        # chosen finale, even when a caller passes every stage of the chain.
+        $ContractIds = @($selected | Where-Object { $_ -ne $script:WarProfiteerStart })
+    } elseif ($script:WarProfiteerStart -in $selected) {
+        $decision = Resolve-DuneWarProfiteerEnding -Ip $Ip -AccountId $AccountId -Choice auto
+        if (-not $decision.ok) { return $decision }
+        if ($decision.contract) {
+            return @{ok=$false;error='The War Profiteer already has an ending. Reapply that ending instead of Part 1.'}
+        }
+    }
+    if ($env:DST_HOSTING_BACKEND -eq 'docker') {
+        return Invoke-DuneDockerPlayerContracts -Ip $Ip -AccountId $AccountId -ContractIds $ContractIds -PreserveFactionStanding:$PreserveFactionStanding
+    }
     $seenTag = @{}; $allTags = New-Object System.Collections.Generic.List[string]
     $seenSkill = @{}; $allSkills = New-Object System.Collections.Generic.List[string]
     $seenRem = @{}; $allRemove = New-Object System.Collections.Generic.List[string]
@@ -2714,6 +2861,7 @@ function Invoke-DunePlayerCompleteContracts {
     }
 
     $shortNames = @($resolved | ForEach-Object { if ($_ -like 'DA_CT_*') { $_.Substring(6) } else { $_ } })
+    if ($finals.Count -eq 1) { $shortNames += $script:WarProfiteerStart.Substring(6) }
     $dr = Invoke-DuneDismissActiveContracts -Ip $Ip -AccountId $AccountId -ShortNames $shortNames
     if (-not $dr.ok) { return @{ ok = $false; error = $dr.error } }
     $extra += $dr.extra
@@ -2729,6 +2877,8 @@ function Invoke-DunePlayerCompleteContracts {
     if ($tc.cleared -gt 0) { $extra += ', cleared tracked contract card' }
 
     $summary = if ($resolved.Count -eq 1) { $resolved[0] } else { "$($resolved.Count) contracts" }
+    if ($finals.Count -eq 1 -and $resolved.Count -eq 1) { $summary = 'The War Profiteer including the selected ending' }
+    elseif ($resolved.Count -eq 1 -and $resolved[0] -eq $script:WarProfiteerStart) { $summary = 'The War Profiteer Part 1 only. Finish with one of the two endings' }
     return @{
         ok = $true
         message = "Applied $summary$extra - takes effect on next login"

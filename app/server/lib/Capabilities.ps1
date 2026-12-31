@@ -2,6 +2,7 @@
 
 $script:DuneCapabilityRegistry = $null
 $script:DuneRoutePolicyManifest = $null
+$script:DuneRouteClassificationsReady = $false
 
 function Get-DunePlatformDataPath {
     param([Parameter(Mandatory)][string]$Name)
@@ -203,6 +204,7 @@ function Get-DuneAllowedPrincipalTypesForAccess {
 }
 
 function Update-DuneRouteClassifications {
+    $script:DuneRouteClassificationsReady = $false
     $manifest = Get-DuneRoutePolicyManifest
     $allRoutes = @($script:DuneRoutes) + @($script:DuneWsRoutes)
     foreach ($route in $allRoutes) { $route.Classification = $null }
@@ -237,11 +239,17 @@ function Update-DuneRouteClassifications {
             }
         }
     }
+    # A missing policy is also a completed lookup. Keep the null entry so
+    # callers still receive the unclassified fallback, without rebuilding
+    # every route for both the access check and the request context.
+    $script:DuneRouteClassificationsReady = $true
 }
 
 function Get-DuneRouteClassification {
     param([Parameter(Mandatory)]$Route)
-    if (-not $Route.Classification) { Update-DuneRouteClassifications }
+    if (-not $Route.Classification -and -not $script:DuneRouteClassificationsReady) {
+        Update-DuneRouteClassifications
+    }
     if ($Route.Classification) { return $Route.Classification }
     return [ordered]@{
         schemaVersion = 1
