@@ -373,6 +373,14 @@ function Get-DuneWidgetStatus {
     # One narrow game-state read shared by all widget viewers. No diagnostics,
     # inventory projection or autonomous refresh worker.
     Invoke-DunePlatformSingleFlight -Key 'widget:status' -ResultReuseSec 15 -TimeoutSec 15 -Script {
+        if ($env:DST_HOSTING_BACKEND -eq 'docker') {
+            $snapshot = Get-DuneBattlegroupSnapshot
+            $maps = @($snapshot.gameServers | ForEach-Object {
+                @{ map = [string]$_.map; partitionId = $_.partitionId; displayName = [string]$_.sietchName
+                   ready = ([string]$_.ready -ieq 'true'); alive = ([string]$_.phase -ieq 'running') }
+            })
+            return @{ observedAt = [DateTime]::UtcNow.ToString('o'); maps = $maps }
+        }
         $ctx = Get-DuneDbContext -SkipGuestRecovery
         if (-not $ctx.ok) { throw $ctx.message }
         $csv = Invoke-DuneSqlRaw -Ip $ctx.ip -Sql 'SELECT map, ready, alive, server_id IN (SELECT * FROM dune.active_server_ids) AS is_current FROM dune.farm_state ORDER BY map;' -Csv -TimeoutSec 10

@@ -1,3 +1,4 @@
+import { mapLabel } from '../../../util/mapLabel'
 import { ProgressionUnlockForm, WarProfiteerJournal, type JournalAction } from '../../../components/ProgressionUnlockForm'
 import { JourneyNodesBrowser } from '../../../components/JourneyNodesBrowser'
 import { EmoteGrantForm } from '../../../components/EmoteGrantForm'
@@ -75,6 +76,7 @@ const PLAYER_HIDDEN_ACTIONS = new Set(['grant-emotes', 'regis-tanks', 'spawn-veh
 type Flash = (msg: string, kind?: 'ok' | 'err' | 'info') => void
 
 export interface SectionProps {
+  mapDisplayLabel?: string
   snapshotActions?: import('react').ReactNode
   onOpenTool?: (id: string) => void
   onWorking?: (label: string | null) => void
@@ -96,7 +98,7 @@ export interface SectionProps {
 // Stats — per-player snapshot. Shows currency, faction, last seen, account
 // numbers. Read-only here; mutations live in Actions.
 // ---------------------------------------------------------------------------
-export function StatsSection({ player, demo, refreshKey, onOpenTool, snapshotActions }: SectionProps) {
+export function StatsSection({ player, demo, refreshKey, onOpenTool, snapshotActions, mapDisplayLabel }: SectionProps) {
   const contextual = true
   const [stats, setStats] = useState<PlayerStats | null>(null)
   const [loading, setLoading] = useState(true)
@@ -130,7 +132,7 @@ export function StatsSection({ player, demo, refreshKey, onOpenTool, snapshotAct
       <section><h4>Identity</h4><dl>
         <div><dt>Character</dt><dd>{stats.character_name || '(unnamed)'}{onOpenTool && <button className="btn-secondary" onClick={() => onOpenTool('rename')}>Rename</button>}</dd></div>
         <div><dt>Class</dt><dd>{stats.class || 'Not reported'}</dd></div>
-        <div><dt>Map</dt><dd>{stats.map || 'Not reported'}</dd></div>
+        <div><dt>Map</dt><dd>{mapDisplayLabel || (stats.map ? mapLabel(stats.map) : 'Not reported')}</dd></div>
         <div><dt>Last seen</dt><dd>{fmtTs(stats.last_seen)}</dd></div>
       </dl></section>
       <section><h4>Faction reputation</h4>
@@ -158,7 +160,7 @@ export function StatsSection({ player, demo, refreshKey, onOpenTool, snapshotAct
       <Card title="Identity">
         <KV k="Character" v={stats.character_name || '(unnamed)'} />
         <KV k="Class" v={stats.class || '—'} />
-        <KV k="Map" v={stats.map || '—'} />
+        <KV k="Map" v={mapDisplayLabel || (stats.map ? mapLabel(stats.map) : '—')} />
         <KV k="Last seen" v={fmtTs(stats.last_seen)} />
       </Card>
 
@@ -2027,10 +2029,8 @@ function OverflowToggle({ checked, disabled, onChange }: {
   )
 }
 
-// Admin-defined item packages: build and reuse named bundles of items, then
-// hand the whole bundle to the selected player in one click. Packages are
-// global (shared across the app + remote portal), persisted server-side. This
-// form owns two modes — a give/list view and an inline create/edit editor.
+// The package library is shared across the app and remote portal. Callers
+// with a delivery target can also provide an onGive action.
 interface PkgDraftRow { template: string; name: string; qty: string; quality: string }
 
 export function GivePackageForm({ busy, giveDisabled = false, playerName, targetLabel, showOverflow = true, onGive }: {
@@ -2039,7 +2039,7 @@ export function GivePackageForm({ busy, giveDisabled = false, playerName, target
   playerName?: string
   targetLabel?: string
   showOverflow?: boolean
-  onGive: (items: GiveItemEntry[], pkgName: string, allowOverflow: boolean) => void
+  onGive?: (items: GiveItemEntry[], pkgName: string, allowOverflow: boolean) => void
 }) {
   const { isPlayer } = usePortalAccess()
   const packageFileInput = useRef<HTMLInputElement>(null)
@@ -2311,9 +2311,9 @@ export function GivePackageForm({ busy, giveDisabled = false, playerName, target
         </>
       )}
       {err && <div className="text-xs text-error">{err}</div>}
-      {showOverflow && selected && <OverflowToggle checked={overflow} disabled={busy || saving} onChange={setOverflow} />}
-      {selected && <p className="text-xs text-text-dim">The item template determines its Mk tier. Custom Grade overrides require the player to be offline.</p>}
-      {selected && (
+      {onGive && showOverflow && selected && <OverflowToggle checked={overflow} disabled={busy || saving} onChange={setOverflow} />}
+      {onGive && selected && <p className="text-xs text-text-dim">The item template determines its Mk tier. Custom Grade overrides require the player to be offline.</p>}
+      {onGive && selected && (
         <button className="btn-primary w-full" disabled={busy || saving || giveDisabled}
           onClick={() => onGive(selected.items, selected.name, overflow)}>
           {busy ? <Icon name="Loader2" size={13} className="animate-spin" /> : <Icon name="Check" size={13} />} Give to {giveLabel}

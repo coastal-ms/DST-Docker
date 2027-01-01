@@ -92,6 +92,47 @@ case "${1:-}" in
     *) family= ;;
 esac
 ini="$effective/UserGame.ini"
+zones="$overrides/.dst-security-zones"
+if [ -L "$zones" ] || { [ -e "$zones" ] && [ ! -f "$zones" ]; }; then
+    echo 'The map Security Zones override needs review.' >&2
+    exit 1
+fi
+if [ -n "$family" ] && [ -f "$zones" ]; then
+    value=$(cat "$zones")
+    case "$value" in
+        True|False) ;;
+        *) echo 'The map Security Zones override needs review.' >&2; exit 1 ;;
+    esac
+    source="$ini"
+    [ -f "$source" ] || source=/dev/null
+    temporary=$(mktemp "$effective/.dst-zones.XXXXXX")
+    LC_ALL=C awk -v value="$value" '
+        {
+            line=tolower($0)
+            sub(/^\357\273\277/, "", line)
+            gsub(/^[ \t]+|[ \t\r]+$/, "", line)
+            if (line ~ /^\[/) {
+                in_scope=(line=="[/script/dunesandbox.securityzonessubsystem]")
+                if (in_scope && !written) {
+                    print $0
+                    print "m_bAreSecurityZonesEnabled=" value
+                    written=1
+                    next
+                }
+            }
+            if (in_scope && line ~ /^m_baresecurityzonesenabled[[:space:]]*=/) next
+            print $0
+        }
+        END {
+            if (!written) {
+                print "[/Script/DuneSandbox.SecurityZonesSubsystem]"
+                print "m_bAreSecurityZonesEnabled=" value
+            }
+        }
+    ' "$source" > "$temporary"
+    chmod 600 "$temporary"
+    mv -f "$temporary" "$ini"
+fi
 if [ -n "$family" ] && [ -f "$ini" ] &&
     { [ "$family" = PolarCap ] || grep -qF ";DST-Clock $family " "$ini"; }; then
     temporary=$(mktemp "$effective/.dst-clock.XXXXXX")
@@ -205,12 +246,15 @@ commands=
 if [ -f "$settings/.dst-startup-exec-commands" ]; then
     IFS= read -r commands < "$settings/.dst-startup-exec-commands" || [ -z "$commands" ]
 fi
-if [ "$family" = Survival ] && [ -f /dst-sietch ]; then
+if { [ "$family" = Survival ] || [ "$family" = DeepDesert ]; } && [ -s /dst-sietch ]; then
     name=$(cat /dst-sietch)
     if [ -f "$effective/UserEngine.ini" ]; then
         sed -i '/^[[:space:]]*Bgd\.ServerDisplayName[[:space:]]*=/Id' "$effective/UserEngine.ini"
     fi
     commands="${commands:+$commands,}Bgd.ServerDisplayName '$name'"
+fi
+if [ "${1:-}" = Overmap ] && [ -f /dst-direct-deep-desert ] && [ "$(cat /dst-direct-deep-desert)" = 1 ]; then
+    commands="${commands:+$commands,}igw.travel.dimensionselection.enabled 0"
 fi
 if [ -n "$commands" ]; then set -- "$@" "-ExecCmds=$commands"; fi
 chown -R dune:nogroup "$saved" /home/dune/.config

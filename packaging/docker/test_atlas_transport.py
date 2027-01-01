@@ -44,3 +44,9 @@ class LiveTransportTests(unittest.TestCase):
         with patch.object(client,'running_maps',side_effect=[{'DeepDesert':(8,'1')},{'DeepDesert':(8,'2')}]), patch.object(client,'observe') as read:
             read.return_value.stdout = b'abc  exe'
             self.assertIsNone(client.build_for('DeepDesert',{'pid':8,'startTime':'1'}))
+
+    def test_partition_batch_never_uses_the_default_map_socket(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(client,'observe') as observe:
+            (Path(folder)/'runtime-context.json').write_text('{"partition":101}')
+            client.batch(Path(folder),'reader',b'',5)
+            observe.assert_called_once_with('DeepDesert','reader',b'',5,'101')

@@ -93,6 +93,10 @@ def overlay(source, saved):
 
 def hagga_transfer_instancing(source):
     """Register Hagga in the Director's dimension map used by incoming transfers."""
+    return instancing_mode(source, 'Survival_1', 'Dimension')
+
+
+def instancing_mode(source, map_name, mode):
     eol = '\r\n' if '\r\n' in source else '\n'
     lines = source.splitlines(keepends=True)
     sections = [(index, header[1].lower()) for index, line in enumerate(lines)
@@ -100,7 +104,7 @@ def hagga_transfer_instancing(source):
     modes = next(((index, sections[i + 1][0] if i + 1 < len(sections) else len(lines))
                   for i, (index, name) in enumerate(sections) if name == 'instancingmodes'), None)
     if modes is None:
-        return source.rstrip('\r\n') + eol + '[ InstancingModes ]' + eol + 'Survival_1=Dimension' + eol
+        return source.rstrip('\r\n') + eol + '[ InstancingModes ]' + eol + f'{map_name}={mode}' + eol
     start, end = modes
     if not lines[start].endswith('\n'):
         lines[start] += eol
@@ -108,15 +112,15 @@ def hagga_transfer_instancing(source):
     for index in range(start + 1, end):
         line = lines[index]
         match = SETTING.fullmatch(line.rstrip('\r\n'))
-        if not match or match[2].lower() != 'survival_1':
+        if not match or match[2].lower() != map_name.lower():
             continue
         found = True
         value = match[3]
-        if value.strip() != 'Dimension':
+        if value.strip() != mode:
             value_end = match.start(3) + len(value.rstrip())
-            lines[index] = line[:match.start(3)] + 'Dimension' + line[value_end:]
+            lines[index] = line[:match.start(3)] + mode + line[value_end:]
     if not found:
-        lines.insert(start + 1, 'Survival_1=Dimension' + eol)
+        lines.insert(start + 1, f'{map_name}={mode}' + eol)
     return ''.join(lines)
 
 

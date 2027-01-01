@@ -21,7 +21,7 @@ from world_template import with_instances,merge_instancing_modes,preserve_retail
 TERMINAL={'completed','rolled-back','failed-preflight'}
 
 
-def partition_upgrade_sql(rows):
+def partition_upgrade_sql(rows, managed_deserts=()):
     """Add new official partitions; retain existing bounds and manual pins."""
     commands=['BEGIN; SET LOCAL search_path TO dune,public; LOCK TABLE dune.world_partition IN SHARE ROW EXCLUSIVE MODE;']
     for row in rows:
@@ -29,6 +29,16 @@ def partition_upgrade_sql(rows):
         commands.append("DO $$BEGIN IF EXISTS(SELECT 1 FROM dune.world_partition WHERE partition_id="+str(identifier)+" AND (map IS DISTINCT FROM '"+name+"' OR dimension_index IS DISTINCT FROM "+str(dimension)+")) THEN RAISE EXCEPTION 'Existing partition identity changed; review required'; END IF; END$$;")
         definition=json.dumps(row['definition'],separators=(',',':')).replace("'","''")
         commands.append("INSERT INTO dune.world_partition(partition_id,map,partition_definition,dimension_index,blocked) VALUES("+str(identifier)+",'"+name+"','"+definition+"'::jsonb,"+str(dimension)+","+('true' if row['blocked'] else 'false')+") ON CONFLICT(partition_id) DO NOTHING;")
+        if identifier in managed_deserts and name == 'DeepDesert_1' and dimension > 0:
+            if row['blocked']:
+                commands.append(
+                    f"DO $$BEGIN IF EXISTS(SELECT 1 FROM dune.player_state s JOIN dune.actors a "
+                    f"ON a.id=s.player_pawn_id WHERE a.partition_id={identifier}) THEN "
+                    "RAISE EXCEPTION 'Move characters out of the disabled Deep Desert before starting'; END IF; END$$;")
+            blocked = 'true' if row['blocked'] else 'false'
+            commands.append(
+                f"UPDATE dune.world_partition SET blocked={blocked} WHERE partition_id={identifier} "
+                "AND map='DeepDesert_1' AND blocked IS DISTINCT FROM " + blocked + ";")
     commands.append("SELECT setval('dune.world_partition_partition_id_seq',GREATEST((SELECT COALESCE(max(partition_id),1) FROM dune.world_partition),(SELECT last_value FROM dune.world_partition_partition_id_seq))); COMMIT;")
     return '\n'.join(commands)
 

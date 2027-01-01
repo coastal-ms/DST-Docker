@@ -122,7 +122,7 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
       drafts.current.set(draftKey(target, file), { snapshot, values })
       try { sessionStorage.setItem(draftKey(target, file), JSON.stringify({ snapshot, values })) } catch { /* The in-memory draft remains available. */ }
     }
-    if (nextTarget !== 'global') nextFile = 'server'
+    if (nextTarget !== 'global' && nextFile === 'engine') nextFile = 'server'
     if (nextTarget === 'global') setRuleFilter('all')
     setTarget(nextTarget); setFile(nextFile); setCategory(''); setMessage('')
     if (nextTarget !== target) onTargetChange?.(nextTarget)
@@ -192,13 +192,19 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
           {targets.map(t => <option key={t.id} value={t.id}>{t.id === 'global' ? 'Global settings' : t.label}</option>)}
         </select>
       </label>
+      {!global && <label className="flex items-center gap-3 text-sm font-semibold">Settings group
+        <select className="map-management-input" value={file} disabled={busy || dirty} onChange={e => select(target, e.target.value as File)}>
+          <option value="server">World Rules</option>
+          <option value="game">Security Zones</option>
+        </select>
+      </label>}
       <span className="text-sm text-text-muted">{global ? 'Applies unless overridden on a map' :
         snapshotMatches ? snapshot.overridden ? 'Map overrides · Other rules follow Global' : 'Using Global' : ''}</span>
     </div> : <>
     <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-lg font-semibold">Map settings</h2><p className="mt-1 text-sm text-text-muted">{label} · {fileNames[file]}</p></div><span className="rounded border border-border px-3 py-1 text-sm">{dirty ? 'Unsaved changes' : snapshot?.pendingRestart ? snapshot.running === false ? 'Saved · next start' : 'Saved · pending restart' : global ? 'Global defaults' : 'Saved settings'}</span></div>
     <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
       <label className="space-y-1 text-sm">Map<select aria-label="Map" className="map-management-input w-full" value={target} disabled={busy || scopeLocked} onChange={event => select(event.target.value, file)}>{!targets.length && <option value="">Select a map</option>}{targets.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-      <label className="space-y-1 text-sm">Settings file<select aria-label="Settings file" className="map-management-input w-full" value={file} disabled={busy || !global} onChange={event => select(target, event.target.value as File)}>{(global ? Object.keys(fileNames) as File[] : ['server'] as File[]).map(kind => <option key={kind} value={kind}>{fileNames[kind]}</option>)}</select></label>
+      <label className="space-y-1 text-sm">Settings file<select aria-label="Settings file" className="map-management-input w-full" value={file} disabled={busy} onChange={event => select(target, event.target.value as File)}>{(global ? Object.keys(fileNames) as File[] : ['server', 'game'] as File[]).map(kind => <option key={kind} value={kind}>{!global && kind === 'game' ? 'Security Zones' : fileNames[kind]}</option>)}</select></label>
     </div>
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="space-y-1 text-sm">Setting category<select aria-label="Setting category" className="map-management-input w-full" value={category} onChange={event => setCategory(event.target.value)}><option value="">All ({fields.length})</option>{categories.map(group => <option key={group}>{group}</option>)}</select></label>
@@ -215,7 +221,7 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
     {snapshotMatches && <>
       {!children && <details className="rounded-lg border border-border p-3 text-sm"><summary className="cursor-pointer">How these settings apply</summary><p className="mt-1 text-text-muted">Each map inherits Global World Rules except the rules you override on that map. Changes apply at the next map start.</p></details>}
       {!snapshot.adapterReady && <p className="text-warning">This map needs the updated DST adapter before per-map saves are available. Existing settings are preserved.</p>}
-      {children ? children({ ruleFilter, setRuleFilter, label, fields, values, overridden: snapshot.overridden, busy: busy || !snapshot.adapterReady,
+      {children && file === 'server' ? children({ ruleFilter, setRuleFilter, label, fields, values, overridden: snapshot.overridden, busy: busy || !snapshot.adapterReady,
         change: (key, value) => setValues(previous => ({ ...previous, [key]: value })) }) : <>
       {file === 'server' && <p className="text-sm text-text-muted">Custom Settings and UserGame PvP controls can overlap. Review both files when changing PvP.</p>}
       {file !== 'server' && <p className="text-sm text-text-muted">Structured settings are shown here. Complex arrays and startup console variables remain in the specialized global controls. Settings marked “Player files too” also require matching client configuration.</p>}
@@ -236,7 +242,7 @@ export function PerMapSettings({ actions, children, onDirtyChange, onTargetChang
           <label htmlFor={`map-setting-${field.id}`} className="block font-semibold">{field.label}</label><p className="break-all font-mono text-xs text-text-muted">{field.key}</p>
           {(field.help || guidance?.effect) && <p className="text-sm text-text-muted">{field.help ?? guidance?.effect}</p>}
           </div><div className="min-w-0 space-y-2">
-          <div>{options.length ? <select id={`map-setting-${field.id}`} className="map-management-input w-full" disabled={busy || !field.editable} value={value} onChange={event => setValues(previous => ({ ...previous, [field.id]: event.target.value }))}><option value="">{defaultLabel ? `Game default (${defaultLabel})` : 'Game default (unset)'}</option>{options.map(option => { const item = typeof option === 'string' ? { value: option, label: option } : option; return <option key={item.value} value={item.value}>{item.label}</option> })}</select> : ['int', 'float'].includes(field.type) && file === 'server' ? <NumericSettingControl inputId={`map-setting-${field.id}`} setting={{ key: field.key, label: field.label, type: field.type as 'int' | 'float', value: defaultValue ?? '', valid: true, min: field.min, max: field.max }} disabled={busy || !field.editable} value={value} wheelOnHover showUnsetSlider={defaultValue !== undefined} unsetPlaceholder={defaultValue} onChange={next => setValues(previous => ({ ...previous, [field.id]: next }))} onCommit={() => {}} /> : <input id={`map-setting-${field.id}`} className="map-management-input w-full" disabled={busy || !field.editable} value={value} placeholder={defaultValue ? `Game default: ${defaultValue}` : 'Not configured'} onChange={event => setValues(previous => ({ ...previous, [field.id]: event.target.value }))} />}</div>
+          <div>{options.length ? <select id={`map-setting-${field.id}`} className="map-management-input w-full" disabled={busy || !field.editable} value={value} onChange={event => setValues(previous => ({ ...previous, [field.id]: event.target.value }))}><option value="">{!global && file === 'game' ? 'Inherit Global' : defaultLabel ? `Game default (${defaultLabel})` : 'Game default (unset)'}</option>{options.map(option => { const item = typeof option === 'string' ? { value: option, label: option } : option; return <option key={item.value} value={item.value}>{item.label}</option> })}</select> : ['int', 'float'].includes(field.type) && file === 'server' ? <NumericSettingControl inputId={`map-setting-${field.id}`} setting={{ key: field.key, label: field.label, type: field.type as 'int' | 'float', value: defaultValue ?? '', valid: true, min: field.min, max: field.max }} disabled={busy || !field.editable} value={value} wheelOnHover showUnsetSlider={defaultValue !== undefined} unsetPlaceholder={defaultValue} onChange={next => setValues(previous => ({ ...previous, [field.id]: next }))} onCommit={() => {}} /> : <input id={`map-setting-${field.id}`} className="map-management-input w-full" disabled={busy || !field.editable} value={value} placeholder={defaultValue ? `Game default: ${defaultValue}` : 'Not configured'} onChange={event => setValues(previous => ({ ...previous, [field.id]: event.target.value }))} />}</div>
           {(field.min !== undefined || field.max !== undefined) && <p className="text-xs text-text-muted">Allowed: {field.min ?? 'no minimum'}–{field.max ?? 'no maximum'}</p>}
           {!global && (field.mapOverride ? <button type="button" className="text-xs text-accent" disabled={busy || !field.editable || !value} onClick={() => setValues(previous => ({ ...previous, [field.id]: '' }))}>{value ? 'Map override · Use Global' : 'From Global after save'}</button> : <span>{value !== field.value ? 'Map override after save' : 'From Global'}</span>)}
           {field.clientApply && <p className="text-xs text-warning">Player files too</p>}

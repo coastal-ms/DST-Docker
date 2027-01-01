@@ -1,4 +1,5 @@
 """Docker Engine operations scoped to a single DST-owned project."""
+import base64
 import http.client
 import json
 import re
@@ -922,6 +923,25 @@ class Engine:
         previous_name='dst-'+project+'-'+component+'-previous-'+secrets.token_hex(4)
         self.request('POST','/containers/'+identifier+'/rename?name='+previous_name)
         return previous_name
+
+    def has_map_settings_directory(self, identifier, project):
+        self.assert_owned(identifier, project, 'game-1')
+        path = '/home/dune/server/DuneSandbox/Saved/UserSettings/.dst-map-settings'
+        connection = EngineConnection()
+        try:
+            connection.request('HEAD', '/containers/' + identifier + '/archive?path=' + quote(path, safe='/'))
+            response = connection.getresponse()
+            if response.status == 404:
+                return False
+            if response.status != 200:
+                raise EngineError('Could not check the map settings directory.')
+            metadata = json.loads(base64.b64decode(response.getheader('X-Docker-Container-Path-Stat', '')))
+            # Docker's Go file mode uses bit 31 for directories.
+            return bool(metadata['mode'] & (1 << 31)) and not metadata.get('linkTarget')
+        except (OSError, ValueError, KeyError, http.client.HTTPException) as error:
+            raise EngineError('Could not check the map settings directory.') from error
+        finally:
+            connection.close()
 
     def install_default_rabbitmq_cli_profile(self, identifier, project, component):
         if component not in {'rmq-admin', 'rmq-game'}:

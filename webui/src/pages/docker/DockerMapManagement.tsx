@@ -8,7 +8,7 @@ import { Link } from '../../router'
 type Service = { component: string; state: string; gameReady?: boolean; players?: number; startedAt?: number; desiredState?: string; exitCode?: number }
 type MapRow = { map: string; partitions: number[]; memoryBytes: number; initialReplicas: number }
 type Sample = { component?: string; memory?: { usedBytes: number; limitBytes: number; swapUsedBytes?: number | null } | null }
-type Game = { map: string; partition: number; sietchName?: string }
+type Game = { map: string; partition: number; sietchName?: string; disabled?: boolean }
 type Management = {
   metadata: { desiredState: string; operation?: { id?: string; phase: string; error?: string; action?: string; partition?: number }; pendingMemoryChange?: { map: string; bytes: number }; plan: { maps: MapRow[]; games: Game[] } | null; services: Service[] }
   resources: { host: { memoryBytes: number; availableBytes: number; swapTotalBytes?: number; swapFreeBytes?: number }; observedAt?: number; memoryGiB: number; reservedMemoryGiB: number; serviceReserveGiB: number }
@@ -47,12 +47,17 @@ export function MapInstances({ games, maps, locked, running, save }: {
   const dd = current.filter(g => g.map === 'DeepDesert_1')
   const [names, setNames] = useState(() => hagga.map(g => g.sietchName ?? ''))
   const [deserts, setDeserts] = useState(dd.length)
+  const [desertNames, setDesertNames] = useState(() => dd.map(g => g.sietchName ?? ''))
+  const [disabledDeserts, setDisabledDeserts] = useState(() => dd.filter(g => g.disabled).map(g => g.partition))
   if (!dd.length || !hagga.length) return null
   const memory = (map: string) => maps.find(r => r.map === map)?.memoryBytes ?? 0
   const clean = names.map(n => n.trim())
-  const invalid = clean.some(n => !/^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,39}$/u.test(n)) ||
-    new Set(clean.map(n => n.toLowerCase())).size !== clean.length
-  const changed = deserts !== dd.length || clean.length !== hagga.length || clean.some((n,i) => n !== (hagga[i]?.sietchName ?? ''))
+  const cleanDeserts = desertNames.map(name => name.trim())
+  const supplied = clean.filter(Boolean)
+  const invalid = [...clean, ...cleanDeserts].some(n => n && !/^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,39}$/u.test(n)) ||
+    new Set(supplied.map(n => n.toLowerCase())).size !== supplied.length
+  const changed = deserts !== dd.length || clean.length !== hagga.length || clean.some((n,i) => n !== (hagga[i]?.sietchName ?? '')) ||
+    dd.some((game, i) => cleanDeserts[i] !== (game.sietchName ?? '') || disabledDeserts.includes(game.partition) !== Boolean(game.disabled))
   const counts = (min: number) => Array.from({length: Math.max(1,7-min)}, (_,i) => <option key={i} value={min+i}>{min+i}</option>)
   return <div className="space-y-3 text-sm">
     <p className="text-text-muted">Existing partitions stay in place. Each Sietch name overrides Server Display Name for that Hagga Basin.</p>
@@ -65,14 +70,30 @@ export function MapInstances({ games, maps, locked, running, save }: {
     <div className="grid gap-3 sm:grid-cols-2">{names.map((name,i) =>
       <label key={i}>Sietch {i+1} {hagga[i] ? '· Partition ' + hagga[i].partition : '· New'}
         <input className="map-management-input block mt-1 w-full" aria-label={'Sietch ' + (i+1) + ' name'}
-          maxLength={40} value={name} placeholder="Enter a unique name" onChange={e => setNames(names.map((v,j) => i === j ? e.target.value : v))} />
+          maxLength={40} value={name} placeholder="Default name" onChange={e => setNames(names.map((v,j) => i === j ? e.target.value : v))} />
       </label>)}</div>
+    <div className="grid gap-3 sm:grid-cols-2">{dd.map((game, i) =>
+      <div key={game.partition} className="space-y-1">
+        <label>Deep Desert · Partition {game.partition}
+          <input className="map-management-input block mt-1 w-full" aria-label={`Deep Desert partition ${game.partition} name`}
+            maxLength={40} value={desertNames[i]} placeholder="Default name"
+            onChange={event => setDesertNames(desertNames.map((name, index) => i === index ? event.target.value : name))} />
+        </label>
+        {i > 0 && <label className="flex items-center gap-2">
+          <input type="checkbox" checked={!disabledDeserts.includes(game.partition)}
+            onChange={event => setDisabledDeserts(ids => event.target.checked
+              ? ids.filter(id => id !== game.partition) : [...ids, game.partition])} />
+          Enable partition {game.partition}
+        </label>}
+      </div>)}</div>
     {invalid && <p>Use a different name for each Sietch. Start with a letter or number. Spaces, dots, hyphens and underscores are allowed.</p>}
     <p>Combined RAM limits for these maps when running together · {gb(memory('Survival_1')*names.length + memory('DeepDesert_1')*deserts)}</p>
     <p className="text-text-muted">Adding a Deep Desert sets all Deep Desert instances to Keep running. After startup, choose PvP or PvE for each partition in Server Settings → Specialized Controls → Deep Desert PvP.</p>
     {running && <p>Stop the battlegroup before saving. Start it again to load the new layout.</p>}
     <button className="btn-primary" disabled={locked || running || invalid || !changed}
-      onClick={() => void save({setting:'instances',map:'layout',names:clean,deserts,previous:current.map(g => [g.partition,g.sietchName ?? ''])},
+      onClick={() => void save({setting:'instances',map:'layout',names:clean,deserts,
+        desertNames:Object.fromEntries(dd.map((game, i) => [game.partition, cleanDeserts[i]])), disabledDeserts,
+        previous:current.map(g => [g.partition,g.sietchName ?? ''])},
         'Instances saved. Start the battlegroup to load them.')}>Save instances</button>
   </div>
 }

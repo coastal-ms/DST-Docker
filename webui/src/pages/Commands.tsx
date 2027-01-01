@@ -26,6 +26,7 @@ import { DockerDirectorYaml, type DirectorYaml } from './commands/DockerDirector
 import { DockerHostControls } from './commands/DockerHostControls'
 import { DockerUpdateProgress } from './commands/DockerUpdateProgress'
 import { FuncomUpdateCheck } from './commands/FuncomUpdateCheck'
+import { CollapsibleCard } from '../components/CollapsibleCard'
 import { PageHeader } from '../components/PageHeader'
 import { Icon } from '../components/Icon'
 import { CommandCategoryPages } from './commands/CommandCategoryPages'
@@ -384,11 +385,33 @@ export function Commands() {
   }, [requestedCategory])
   const portalAuth = usePortalAuth()
   const portalRole = portalAuth?.status.account?.role ?? null
-  const { forceRefresh } = useStatus()
+  const { status, forceRefresh } = useStatus()
+  const bgReady = status?.bg?.state === 'running'
   const cmdsState = useApi<CommandsResponse>('/api/commands', { intervalMs: 30_000, reconnectOnNetworkError: !docker })
 
   const [transferEditor, setTransferEditor] = useState<DirectorSettings | null>(null)
   const [directorEditor, setDirectorEditor] = useState<DirectorYaml | null>(null)
+  // Log exports — run-command wrappers
+  const [exportBusy, setExportBusy] = useState<string | null>(null)
+  const [exportMsg,  setExportMsg]  = useState<string | null>(null)
+  const [exportErr,  setExportErr]  = useState<string | null>(null)
+
+  async function runExport(name: string, label: string) {
+    setExportBusy(name); setExportErr(null); setExportMsg(null)
+    try {
+      const launched = await api<{ mode: string; operationId?: string }>(`/api/commands/run/${encodeURIComponent(name)}`, { method: 'POST' })
+      if (launched.mode === 'Docker' && launched.operationId) {
+        const result = await completeDockerCommand(launched.operationId)
+        if (!result.downloaded) throw new Error('The export completed without a download. Export it again.')
+        setExportMsg(result.complete ? `${label} download prepared.` : `${label} download is partial. See export-report.json for unavailable or truncated sources.`)
+      } else setExportMsg(`${label} launched in a console window.`)
+    } catch (e) {
+      setExportErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setExportBusy(null)
+    }
+  }
+
   const [running, setRunning] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<{ kind: 'ok' | 'err' | 'info'; msg: string } | null>(null)
   const [startingUpdate, setStartingUpdate] = useState(false)
@@ -786,6 +809,46 @@ export function Commands() {
               <CommandPageLinkButton contextual link={task.link} disabled={running.size > 0} onOpen={() => navigate(task.link.to)} />
             )}
           />
+          {updatesOnly && (
+          <section className="mt-4 mb-4">
+            <CollapsibleCard
+              id="dashboard.logExports"
+              icon="FileText"
+              iconClassName="text-accent shrink-0"
+              title="Log exports"
+              titleClassName="text-sm font-semibold uppercase tracking-wider text-text-muted"
+              className=""
+              headerClassName="px-4 pt-4 pb-2"
+              bodyClassName="px-4 pb-4 flex flex-wrap items-center justify-between gap-3"
+            >
+              <p className="min-w-0 flex-1 basis-64 text-xs text-text-dim">
+                {docker ? 'Download retained container logs as a ZIP file. The export report identifies any unavailable or truncated sources.' : 'Collects logs from every pod and writes them to your desktop. Each export opens a console window.'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  className="btn-primary"
+                  disabled={!bgReady || exportBusy !== null}
+                  onClick={() => { void runExport('logs-export', 'Battlegroup log export') }}
+                  title={!bgReady ? 'Battlegroup must be running' : 'Export battlegroup pod logs'}
+                >
+                  <Icon name={exportBusy === 'logs-export' ? 'Loader2' : 'Download'} size={14} className={exportBusy === 'logs-export' ? 'animate-spin' : ''} />
+                  Battlegroup logs
+                </button>
+                <button
+                  className="btn-primary"
+                  disabled={!bgReady || exportBusy !== null}
+                  onClick={() => { void runExport('operator-logs-export', 'Operator log export') }}
+                  title={!bgReady ? 'Battlegroup must be running' : 'Export operator pod logs'}
+                >
+                  <Icon name={exportBusy === 'operator-logs-export' ? 'Loader2' : 'Download'} size={14} className={exportBusy === 'operator-logs-export' ? 'animate-spin' : ''} />
+                  Operator logs
+                </button>
+              </div>
+              {exportMsg && <p className="basis-full text-xs text-text-muted border-l-2 border-accent pl-2">{exportMsg}</p>}
+              {exportErr && <p className="basis-full text-xs text-danger break-words">{exportErr}</p>}
+            </CollapsibleCard>
+          </section>
+          )}
           {cmdsState.loading && !cmdsState.data && (
             <div className="card p-8 text-center text-text-muted">Loading commands…</div>
           )}

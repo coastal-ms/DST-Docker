@@ -14,7 +14,8 @@ class FileBrowserTests(unittest.TestCase):
                     'worldPlan':{'network':'dst-'+self.project+'-network','games':[
                         {'partition':1,'map':'Survival_1'},{'partition':8,'map':'DeepDesert_1'}]},
                     'services':{'game-1':{'id':'hagga','phase':'prepared'},'game-8':{'id':'dd','phase':'prepared'}}}
-        self.engine=Mock(spec=['assert_owned','request','ensure_owned_volume'])
+        self.engine=Mock(spec=['assert_owned','request','ensure_owned_volume','has_map_settings_directory'])
+        self.engine.has_map_settings_directory.return_value=False
         def observed(identifier,project,component):
             return {'Mounts':[{'Destination':'/home/dune/server/DuneSandbox/Saved','Type':'volume',
                                'Name':'dst-'+project+'-'+component+'-saved'}]}
@@ -31,6 +32,16 @@ class FileBrowserTests(unittest.TestCase):
         self.assertTrue(all(m['Source'].startswith('dst-'+self.project+'-game-') for m in mounts))
         self.assertEqual(mounts[-1]['Source'],mounts[0]['Source'])
         self.assertEqual(mounts[-1]['VolumeOptions'],{'Subpath':'UserSettings'})
+
+    def test_map_settings_use_visible_alias_of_the_same_owned_directory(self):
+        self.engine.has_map_settings_directory.return_value = True
+
+        mounts = file_browser.saved_mounts(self.state, self.engine)
+
+        self.assertEqual(mounts[-1], {'Type': 'volume', 'Source': mounts[0]['Source'],
+                                    'Target': '/srv/MapSettings',
+                                    'VolumeOptions': {'Subpath': 'UserSettings/.dst-map-settings'}})
+        self.engine.has_map_settings_directory.assert_called_once_with('hagga', self.project)
 
     def test_foreign_or_non_volume_saved_files_fail_before_create(self):
         self.engine.assert_owned.return_value={}

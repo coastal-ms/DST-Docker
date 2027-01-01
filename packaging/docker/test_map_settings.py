@@ -68,6 +68,20 @@ class MapSettingsTests(unittest.TestCase):
         self.write('8','[Rules]\nMultiplier=5\n')
         self.assertEqual(self.store.map_read('1','server')['raw'],'[Rules]\nMultiplier=3\n')
 
+    def test_security_zones_override_inherits_without_replacing_global_game_ini(self):
+        game_ini = self.saved/'UserSettings/UserGame.ini'
+        stock = '[/Script/DuneSandbox.SecurityZonesSubsystem]\nm_bAreSecurityZonesEnabled=True\n[Other]\nKeep=Yes\n'
+        game_ini.write_text(stock)
+        before = self.store.map_read('101', 'game')
+        saved = self.store.map_write({'target':'101','file':'game','revision':before['revision'],
+                                      'raw':before['raw'].replace('=True','=False')})
+        self.assertIn('m_bAreSecurityZonesEnabled=False', saved['raw'])
+        self.assertIn('m_bAreSecurityZonesEnabled=True', self.store.map_read('8','game')['raw'])
+        self.assertEqual(game_ini.read_text(),stock)
+        restored = self.store.map_write({'target':'101','file':'game','revision':saved['revision'],'inherit':True})
+        self.assertFalse(restored['overridden'])
+        self.assertIn('m_bAreSecurityZonesEnabled=True', restored['raw'])
+
     def test_global_defaults_flow_to_both_supported_maps_without_replacing_an_own_copy(self):
         current=self.store.read('server')
         self.store.write('server','[Rules]\nMultiplier=2\n',current['revision'],current['fileExists'])
@@ -268,13 +282,12 @@ class MapSettingsTests(unittest.TestCase):
 
 
 class ManagerMapSettingsTests(unittest.TestCase):
-    def test_map_local_game_and_engine_files_are_rejected_without_writes(self):
+    def test_map_local_engine_files_are_rejected_without_writes(self):
         state={'id':'a'*32,'worldPlan':{'games':[{'partition':1,'map':'Survival_1'}]}}
         with patch.object(manager,'project_state',return_value=state),patch.object(manager,'settings_request') as request:
-            for key in ('game','engine'):
-                for action in ('map-settings.read','map-settings.write'):
-                    with self.assertRaisesRegex(ValueError,'only Custom Server Settings'):
-                        manager.dispatch({'action':action,'target':'1','file':key},Mock())
+            for action in ('map-settings.read','map-settings.write'):
+                with self.assertRaisesRegex(ValueError,'Custom Server Settings and Security Zones'):
+                    manager.dispatch({'action':action,'target':'1','file':'engine'},Mock())
             request.assert_not_called()
 
     def test_gameplay_scopes_reject_overmap_and_story_maps(self):

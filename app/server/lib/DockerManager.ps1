@@ -244,10 +244,10 @@ function Get-DuneDockerStatus {
         $age=if($service.startedAt){Format-DuneKubeAge -Start ([DateTimeOffset]::FromUnixTimeSeconds([long]$service.startedAt).UtcDateTime)}else{''}
         $players=if($service.state -ne 'running'){'0'}elseif($playerCounts.ContainsKey($partition)){[string]$playerCounts[$partition]}elseif($service.ContainsKey('players') -and [int]$service.players -gt 0){[string]$service.players}else{'Unknown'}
         $display=[string]$definition.sietchName
-        if($definition.map -eq 'DeepDesert_1' -and @($metadata.plan.games | Where-Object map -eq 'DeepDesert_1').Count -gt 1){
+        if(-not $display -and $definition.map -eq 'DeepDesert_1' -and @($metadata.plan.games | Where-Object map -eq 'DeepDesert_1').Count -gt 1){
             $display="Deep Desert · Partition $partition"
         }
-        @{map=[string]$definition.map;sietchName=$display;phase=$phase;ready=$ready;players=$players;age=$age;desiredState=$service.desiredState}
+        @{map=[string]$definition.map;partitionId=$partition;sietchName=$display;phase=$phase;ready=$ready;players=$players;age=$age;desiredState=$service.desiredState}
     })
     $coreRunning=@($metadata.services | Where-Object { $_.component -notmatch '^game-[0-9]+$' -and $_.state-ne'running' }).Count-eq 0 -and @($metadata.services).Count-gt 0
     $queuesHealthy=@($metadata.connectionServices | Where-Object { $_.health-ne'healthy' }).Count-eq 0 -and @($metadata.connectionServices).Count-eq 2

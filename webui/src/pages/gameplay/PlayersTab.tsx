@@ -13,12 +13,13 @@ import {
 } from '../../api/gameplay'
 import { fmtNum, SourceBadge, StatCard, DemoNotice } from './shared'
 import {
-  SECTION_COMPONENTS, type SectionId,
+  GivePackageForm, SECTION_COMPONENTS, type SectionId,
 } from './players/sections'
 import { CoriolisAdmin } from './players/coriolis'
 import { BaseWaterAdmin } from './players/base-water'
 import { PlayerManagement } from './players/PlayerManagement'
 import { mapLabel } from '../../util/mapLabel'
+import { usePortalAccess } from '../../auth/portalAccess'
 import './players/playersDesk.css'
 
 type OnlineFilter = '' | 'online' | 'offline'
@@ -35,6 +36,7 @@ function setPlayerLocation(id: number | null) {
 }
 
 export function PlayersTab() {
+  const { isPlayer } = usePortalAccess()
   const workspace = useRef<HTMLDivElement>(null)
   const contextual = true
   const routeSearch = useSearch()
@@ -371,6 +373,13 @@ export function PlayersTab() {
             </div>
           ) : (
             <>
+              {!isPlayer && (
+                <CollapsibleCard id="players-item-packages" title="Item packages" icon="Package"
+                  subtitle="Create and edit reusable bundles of items."
+                  defaultOpen={false} className="mb-3" headerClassName="px-4 py-4" bodyClassName="px-4 pb-4">
+                  <GivePackageForm busy={false} />
+                </CollapsibleCard>
+              )}
               <ServerOverview summary={displaySummary} />
               <CollapsibleCard id="players-coriolis-seeds" title="Coriolis Storm Seeds" icon="Wind"
                 defaultOpen={false} className="mt-3 mb-0" headerClassName="px-4 py-4" bodyClassName="px-4 pb-4">

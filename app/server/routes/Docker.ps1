@@ -99,7 +99,7 @@ Register-DuneRoute -Method PUT -Path '/api/docker/maps' -Handler {
     try {
         if($body -isnot [hashtable]){throw 'Choose a map and setting.'}
         $request=switch([string]$body.setting){
-            'instances' {@{action='maps.instances';names=$body.names;deserts=$body.deserts;previous=$body.previous}}
+            'instances' {@{action='maps.instances';names=$body.names;deserts=$body.deserts;previous=$body.previous;desertNames=$body.desertNames;disabledDeserts=$body.disabledDeserts}}
             'mode' {@{action='maps.mode';map=$body.map;mode=$body.mode}}
             'memory' {@{action='maps.memory';map=$body.map;memoryGiB=$body.memoryGiB}}
             default {throw 'Choose map mode or memory.'}

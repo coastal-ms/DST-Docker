@@ -38,6 +38,7 @@ SELECT ps.player_pawn_id                                AS id,
        COALESCE(ps.character_name, '')                  AS name,
        COALESCE(a.class, '')                            AS class,
        COALESCE(a.map, '')                              AS map,
+       COALESCE(a.partition_id, 0)                     AS partition_id,
        COALESCE(pf.faction_id, 0)                       AS faction_id,
        COALESCE(f.name, '')                             AS faction_name,
        COALESCE(ps.online_status::text, 'Offline')      AS online_status
@@ -102,7 +103,14 @@ function Get-DunePlayersLive {
     $res = Invoke-DuneSqlQuery -Ip $Ip -Sql $script:DunePlayersListSql -ReadOnly $true -MaxRows 5000 -TimeoutSec 30
     if (-not $res.ok) { return @{ ok = $false; error = $res.error } }
     $players = @()
+    $partitionNames = @{}
+    if ($env:DST_HOSTING_BACKEND -eq 'docker') {
+        try {
+            $partitionNames = Get-Content -LiteralPath '/data/config/DuneServer/docker-atlas-partition-names.json' -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+        } catch { }
+    }
     foreach ($r in (ConvertTo-DuneRowMaps -Result $res)) {
+        $partition = ConvertTo-DuneInt $r['partition_id']
         $players += [ordered]@{
             id            = (ConvertTo-DuneInt $r['id'])
             account_id    = (ConvertTo-DuneInt $r['account_id'])
@@ -110,6 +118,8 @@ function Get-DunePlayersLive {
             name          = [string]$r['name']
             class         = (Get-DuneShortClass ([string]$r['class']))
             map           = [string]$r['map']
+            partition_id  = $partition
+            map_display_name = [string]$partitionNames[[string]$partition]
             faction_id    = (ConvertTo-DuneInt $r['faction_id'])
             faction_name  = [string]$r['faction_name']
             online_status = [string]$r['online_status']

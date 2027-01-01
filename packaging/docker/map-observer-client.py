@@ -1,9 +1,23 @@
 """Transport bundled Atlas observations to the matching isolated PID reader."""
 import base64
 import json
+import os
 from pathlib import Path
+import re
 import socket
 import sys
+
+
+def selected_partition(folder):
+    value = os.environ.get('DST_ATLAS_PARTITION')
+    if not value:
+        try:
+            value = str(json.loads((Path(folder)/'runtime-context.json').read_text()).get('partition', ''))
+        except (OSError, ValueError):
+            value = ''
+    if value and not re.fullmatch(r'[1-9][0-9]{0,5}', value):
+        raise ValueError('Invalid Atlas map partition.')
+    return value or None
 
 
 if __name__=='__main__':
@@ -16,7 +30,7 @@ if __name__=='__main__':
     folder=Path(request['commandFile']).resolve().parent
     allowed=Path('/data/state/DuneServer/atlas/runtimes').resolve()
     if not folder.is_relative_to(allowed):raise ValueError('Observer source is outside the packaged runtime.')
-    partition={'hagga': '1', 'polar': 'polar'}.get(folder.name, '8')
+    partition='polar' if folder.name == 'polar' else selected_partition(folder) or ('1' if folder.name == 'hagga' else '8')
     body={'command':Path(request['commandFile']).read_text().replace('\r',''),
           'timeout':min(300,max(1,int(request['timeout']))),
           'input':base64.b64encode(Path(request['inputFile']).read_bytes()).decode() if request.get('inputFile') else ''}
@@ -24,8 +38,8 @@ if __name__=='__main__':
     setup=Path(request['commandFile']).name.startswith('reader-setup-')
     if setup:
         # Each isolated PID reader needs its own copy of the O_RDONLY tools.
-        targets = [path for name in ('1', '8', 'polar')
-                   if (path := Path('/map-control/game-' + name + '.sock')).exists()]
+        targets = [path for path in Path('/map-control').glob('game-*.sock')
+                   if re.fullmatch(r'game-(?:[1-9][0-9]{0,5}|polar)\.sock', path.name)]
         if not targets:raise RuntimeError('No native map reader is running.')
     completed=0
     for target in targets:
@@ -51,6 +65,14 @@ if __name__=='__main__':
 _connection = None
 _config = None
 REGIONS = {'DeepDesert': '8', 'HaggaBasin': '1', 'PolarCap_1': 'polar'}
+
+
+def partition_names():
+    try:
+        names = json.loads(Path('/data/config/DuneServer/docker-atlas-partition-names.json').read_text())
+    except (OSError, ValueError):
+        return {}
+    return names if isinstance(names, dict) else {}
 
 
 def snapshot(sql):
@@ -81,9 +103,12 @@ def snapshot(sql):
         raise RuntimeError('Read-only Atlas snapshot unavailable') from None
 
 
-def observe(region, command, source=b'', timeout=5):
+def observe(region, command, source=b'', timeout=5, partition=None):
     import subprocess
-    target = Path('/map-control/game-' + REGIONS[region] + '.sock')
+    if partition is not None and not re.fullmatch(r'[1-9][0-9]{0,5}', str(partition)):
+        raise ValueError('Invalid Atlas map partition.')
+    name = str(partition) if partition is not None and region != 'PolarCap_1' else REGIONS[region]
+    target = Path('/map-control/game-' + name + '.sock')
     body = {'command': command, 'timeout': timeout, 'input': base64.b64encode(source).decode()}
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(timeout + 2)
@@ -98,7 +123,10 @@ def observe(region, command, source=b'', timeout=5):
 
 def batch(root, command, source, timeout):
     region = {'hagga':'HaggaBasin','polar':'PolarCap_1'}.get(Path(root).name,'DeepDesert')
-    return observe(region, command, source, timeout)
+    partition = selected_partition(root)
+    if partition is None:
+        return observe(region, command, source, timeout)
+    return observe(region, command, source, timeout, partition)
 
 
 def running_maps():
@@ -122,8 +150,16 @@ def build_for(region, context):
     pid, started = context.get('pid'), str(context.get('startTime'))
     if type(pid) is not int or pid <= 0 or not started.isdecimal():
         return None
-    if running_maps().get(region) != (pid, started):
+    partition = context.get('partition')
+    if partition is None:
+        if running_maps().get(region) != (pid, started):
+            return None
+        digest = observe(region, f'sha256sum /proc/{pid}/exe', timeout=60).stdout.split()
+        return digest[0].decode() if digest and running_maps().get(region) == (pid, started) else None
+    try:
+        check = f'test "$(cut -d " " -f22 /proc/{pid}/stat)" = "{started}"'
+        digest = observe(region, f'{check} && sha256sum /proc/{pid}/exe && {check}',
+                         timeout=60, partition=partition).stdout.split()
+        return digest[0].decode() if digest else None
+    except OSError:
         return None
-    digest = observe(region, f'sha256sum /proc/{pid}/exe', timeout=60).stdout.split()
-    if digest and running_maps().get(region) == (pid, started):
-        return digest[0].decode()

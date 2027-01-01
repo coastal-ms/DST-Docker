@@ -62,8 +62,11 @@ def plan_world(project,profile,template,assets,database,memory_overrides=None,sw
         declared=item.get('partitions')
         if declared is not None and any(identifier not in partitions for identifier in declared):
             raise ValueError('Official map partition declarations disagree.')
+        disabled = [row['id'] for row in template['partitions']
+                    if name == 'DeepDesert_1' and row['map'] == name and row.get('blocked') and row.get('dimension', 0) > 0]
         maps.append({'map':name,'partitions':partitions,'initialReplicas':replicas,
-                     'memoryBytes':memory_bytes(item['resources']['limits']['memory'])})
+                     'memoryBytes':memory_bytes(item['resources']['limits']['memory']),
+                     **({'disabledPartitions': disabled} if disabled else {})})
     if names!={row['map'] for row in template['partitions']}:
         raise ValueError('Official map and partition catalogues disagree.')
     memory_overrides=memory_overrides or {}
@@ -77,7 +80,9 @@ def plan_world(project,profile,template,assets,database,memory_overrides=None,sw
             row['memoryBytes']=value
     games=[{'partition':row['id'],'map':row['map'],'gamePort':base+row['id']-1,
             'igwPort':base+2000+row['id']-1,
-            **({'sietchName':row['sietchName']} if 'sietchName' in row else {})} for row in template['partitions']]
+            **({'sietchName':row['sietchName']} if 'sietchName' in row else {}),
+            **({'disabled':True} if row['map']=='DeepDesert_1' and row.get('blocked') and row.get('dimension',0)>0 else {})}
+            for row in template['partitions']]
     all_ports=list(ports.values())+[game[key] for game in games for key in ['gamePort','igwPort']]
     if any(port>65535 for port in all_ports) or len(all_ports)!=len(set(all_ports)):
         raise ValueError('Choose a lower game-port base; the world port ranges overlap or exceed 65535.')

@@ -15,7 +15,23 @@ import threading
 from datetime import datetime, timezone
 import uuid
 
-FILES={'game':'UserGame.ini','engine':'UserEngine.ini','server':'UserServerCustomSettings.ini','startup':'.dst-startup-exec-commands'}
+FILES={'game':'UserGame.ini','engine':'UserEngine.ini','server':'UserServerCustomSettings.ini','startup':'.dst-startup-exec-commands','zones':'.dst-security-zones'}
+ZONE_SECTION = '[/Script/DuneSandbox.SecurityZonesSubsystem]'
+ZONE_KEY = 'm_bAreSecurityZonesEnabled'
+
+
+def security_zones_value(raw):
+    active = False
+    value = None
+    for line in raw.lstrip('\ufeff').splitlines():
+        text = line.strip()
+        if text.startswith('['):
+            active = text.lower() == ZONE_SECTION.lower()
+        elif active and re.match(r'm_bAreSecurityZonesEnabled\s*=', text, re.I):
+            value = text.partition('=')[2].strip()
+    if value is not None and value.lower() not in ('true', 'false'):
+        raise ValueError('Security Zones must be True or False.')
+    return value.capitalize() if value is not None else None
 MAX_FILE=1024*1024
 MAX_WIRE=4*MAX_FILE
 SOCKET=Path('/control/settings/settings.sock')
@@ -127,24 +143,32 @@ class SavedSettings:
         return SavedSettings(root)
 
     def map_read(self,target,key):
-        if key != 'server':raise ValueError('Per-map settings support only Custom Server Settings. Use Global for Game.ini and Engine.ini.')
+        if key not in ('server','game'):
+            raise ValueError('Per-map settings support Custom Server Settings and Security Zones.')
         global_file=self.read(key)
         store=self.map_store(target)
-        local=store.read(key) if (store.saved/'UserSettings').exists() else None
+        local=store.read('zones' if key == 'game' else key) if (store.saved/'UserSettings').exists() else None
         exists=bool(local and local['fileExists'])
         effective=local if exists else global_file
         raw=effective['raw']
         overridden=exists
         delta=''
-        if exists and WORLD_SECTION.lower() in raw.lower():
+        if key == 'game':
+            inherited = security_zones_value(global_file['raw']) or 'True'
+            value = local['raw'].strip() if exists else inherited
+            if value not in ('True','False'):
+                raise ValueError('Review the saved map Security Zones value.')
+            raw = f'{ZONE_SECTION}\n{ZONE_KEY}={value}\n'
+            global_file = {**global_file, 'raw': f'{ZONE_SECTION}\n{ZONE_KEY}={inherited}\n'}
+        elif exists and WORLD_SECTION.lower() in raw.lower():
             delta=raw if is_override_file(raw) else map_delta(raw,global_file['raw'])
             overridden=bool(delta)
             raw=merge_rules(global_file['raw'],delta)
-        keys=list(assignments(delta))
+        keys=[ZONE_KEY] if key == 'game' and exists else list(assignments(delta))
         # Bind a draft to its source as well as its bytes: creating/removing an
         # identical override must invalidate a concurrent inherited draft too.
         revision=hashlib.sha256(json.dumps([exists,effective['revision'],global_file['fileExists'],global_file['revision']]).encode()).hexdigest()
-        return {**effective,'raw':raw,'revision':revision,'overridden':overridden,'overrideKeys':keys,'globalRaw':global_file['raw'],'target':target}
+        return {**effective,'file':key,'raw':raw,'revision':revision,'overridden':overridden,'overrideKeys':keys,'globalRaw':global_file['raw'],'target':target}
 
     def migrate_maps(self, defaults):
         root=self.root()/'.dst-map-settings'
@@ -174,15 +198,22 @@ class SavedSettings:
             if before['revision']!=request.get('revision'):
                 raise SettingsConflict('The selected map settings changed. Refresh before saving; your draft was not written.')
             store=self.map_store(target,create=True)
-            local=store.read(key)
+            storage_key = 'zones' if key == 'game' else key
+            local=store.read(storage_key)
             def source_guard():
                 if self.map_read(target,key)['revision']!=before['revision']:
                     raise SettingsConflict('The selected map settings source changed before replacement. Refresh and retry.')
             raw='' if inherit else request.get('raw')
-            if isinstance(raw,str) and WORLD_SECTION.lower() in raw.lower():
+            if key == 'game':
+                if not isinstance(raw, str):
+                    raise ValueError('Choose Inherit Global, On, or Off.')
+                value = security_zones_value(raw)
+                raw = value + '\n' if value is not None else ''
+                inherit = not raw
+            elif isinstance(raw,str) and WORLD_SECTION.lower() in raw.lower():
                 raw=map_delta(raw,before['raw'],set(before['overrideKeys']))
                 inherit=not raw
-            result=store.write(key,raw,local['revision'],local['fileExists'],remove=inherit,source_guard=source_guard)
+            result=store.write(storage_key,raw,local['revision'],local['fileExists'],remove=inherit,source_guard=source_guard)
             return {**self.map_read(target,key),'backup':result['backup'],'changed':result['changed'],'restartRequired':True}
 
     def read(self,key):

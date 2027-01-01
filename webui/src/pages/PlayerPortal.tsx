@@ -7,6 +7,7 @@ import { usePortalAuth } from '../auth/PortalAuthGate'
 import { PlayerManagement } from './gameplay/players/PlayerManagement'
 import { WickMaps } from './WickMaps'
 import { MapLiveState } from './workspaces/MapLiveState'
+import { mapLabel } from '../util/mapLabel'
 import { DataState } from '../components/platform/DataState'
 import './playerPortal.css'
 
@@ -74,6 +75,16 @@ export default function PlayerPortal() {
     catch (e) { setMessage(e instanceof Error ? e.message : 'Map warming failed.') }
     finally { setWarming('') }
   }
+  const characterMap = player?.partition_id
+    ? serverStatus?.maps?.find(map => map.partitionId === player.partition_id)
+    : undefined
+  const characterMapName = player?.map_display_name || characterMap?.displayName
+  const characterPartition = player?.partition_id
+  const characterMapLabel = characterPartition && (characterMapName || player?.map)
+    ? characterMapName?.endsWith(`Partition ${characterPartition}`)
+      ? characterMapName
+      : `${characterMapName || mapLabel(player?.map || '')} (partition ${characterPartition})`
+    : undefined
   return <main className="player-portal h-dvh min-h-0 min-w-0 overflow-y-auto p-4">
     <div className="mx-auto w-full min-w-0 max-w-screen-2xl space-y-4">
     <header className="card p-4 flex flex-wrap items-center gap-3">
@@ -95,7 +106,7 @@ export default function PlayerPortal() {
       {!loading && !error && !player && <DataState state="unavailable" title="No linked character found"
         message="Ask the server host to check the character linked to your Player Portal account." />}
       {player && <>
-        <PlayerManagement key={player.id} focused player={player} canWrite={true} demo={false} refreshKey={refreshKey}
+        <PlayerManagement key={player.id} focused player={player} mapDisplayLabel={characterMapLabel} canWrite={true} demo={false} refreshKey={refreshKey}
           flash={text => setMessage(text)} onChanged={() => { pendingRefresh.current = true }}
           onFlush={() => { if (pendingRefresh.current) refresh() }} />
       </>}

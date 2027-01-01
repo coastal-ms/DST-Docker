@@ -1,5 +1,13 @@
 # DST Docker changelog
 
+## [17.0.8]
+
+- Restore compatible NextGen database backups while retaining the archive's stock map partition assignments.
+- Name Hagga sietches and Deep Desert instances. Disable extra Deep Deserts without deleting their saves.
+- See each partition's activity separately in Live Maps and see when live places are updating.
+- Set Security Zones per map, view per-map INIs under MapSettings in File Browser, and restore stored bases across supported partitions.
+- Manage Item packages before selecting a character, and find Log Exports under Server Updates.
+
 ## [17.0.7.1]
 
 - Paste item lists from the Dune Awakening Database directly into Give Package. Keep the original names and x quantities, then review before saving.

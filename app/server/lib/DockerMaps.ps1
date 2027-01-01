@@ -18,7 +18,7 @@ function Get-DuneDockerDeepDesertInstances {
         if(-not $lookup.ContainsKey([int]$game.partition)){throw 'An active Deep Desert partition no longer matches the game database.'}
         [pscustomobject]@{Map='DeepDesert_1';PartitionId=[int]$game.partition;Dimension=$lookup[[int]$game.partition];
             Phase=$(if($entry.state -eq 'restarting'){'Restarting'}else{'Running'});Ready=($entry.gameReady -eq $true);
-            GamePort=[int]$game.gamePort;ServerDisplayName=$null}
+            GamePort=[int]$game.gamePort;ServerDisplayName=[string]$game.sietchName}
     })
     return @{Ns='docker';Name=$metadata.projectId;Title=$metadata.profile.name;
         ConfiguredPartitionIds=@($games|ForEach-Object {[int]$_.partition}|Sort-Object -Unique);Instances=$instances}

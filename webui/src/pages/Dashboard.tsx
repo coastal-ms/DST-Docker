@@ -10,8 +10,7 @@ import { DockerUpdateProgress } from './commands/DockerUpdateProgress'
 import { VmMemoryPressureBanner } from './dashboard/VmMemoryPressureBanner'
 import type { BgState, BgGameServer } from '../api/types'
 import { getLinks, type LinksResponse } from '../api/links'
-import { api, ApiError } from '../api/client'
-import { completeDockerCommand } from '../api/dockerCommand'
+import { ApiError } from '../api/client'
 import { mapLabel } from '../util/mapLabel'
 import { HealthRefreshControl } from '../components/HealthRefreshControl'
 import './dashboard/dashboardLayout.css'
@@ -240,27 +239,6 @@ export function Dashboard() {
     const timer = window.setInterval(() => { void refreshLinks() }, 60_000)
     return () => window.clearInterval(timer)
   }, [refreshLinks])
-
-  // Log exports — run-command wrappers
-  const [exportBusy, setExportBusy] = useState<string | null>(null)
-  const [exportMsg,  setExportMsg]  = useState<string | null>(null)
-  const [exportErr,  setExportErr]  = useState<string | null>(null)
-
-  const runExport = useCallback(async (name: string, label: string) => {
-    setExportBusy(name); setExportErr(null); setExportMsg(null)
-    try {
-      const launched = await api<{ mode: string; operationId?: string }>(`/api/commands/run/${encodeURIComponent(name)}`, { method: 'POST' })
-      if (launched.mode === 'Docker' && launched.operationId) {
-        const result = await completeDockerCommand(launched.operationId)
-        if (!result.downloaded) throw new Error('The export completed without a download. Export it again.')
-        setExportMsg(result.complete ? `${label} download prepared.` : `${label} download is partial. See export-report.json for unavailable or truncated sources.`)
-      } else setExportMsg(`${label} launched in a console window.`)
-    } catch (e) {
-      setExportErr(e instanceof ApiError ? e.message : String(e))
-    } finally {
-      setExportBusy(null)
-    }
-  }, [])
 
   const copyToClipboard = useCallback((url: string) => {
     void navigator.clipboard?.writeText(url).catch(() => { /* ignore */ })
@@ -500,45 +478,6 @@ export function Dashboard() {
 
       <section className="mb-4">
         <ScheduledRestarts />
-      </section>
-
-      <section className="mb-4">
-        <CollapsibleCard
-          id="dashboard.logExports"
-          icon="FileText"
-          iconClassName="text-accent shrink-0"
-          title="Log exports"
-          titleClassName="text-sm font-semibold uppercase tracking-wider text-text-muted"
-          className=""
-          headerClassName="px-4 pt-4 pb-2"
-          bodyClassName="px-4 pb-4 flex flex-wrap items-center justify-between gap-3"
-        >
-          <p className="min-w-0 flex-1 basis-64 text-xs text-text-dim">
-            {docker ? 'Download retained container logs as a ZIP file. The export report identifies any unavailable or truncated sources.' : 'Collects logs from every pod and writes them to your desktop. Each export opens a console window.'}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              className="btn-primary"
-              disabled={!bgReady || exportBusy !== null}
-              onClick={() => { void runExport('logs-export', 'Battlegroup log export') }}
-              title={!bgReady ? 'Battlegroup must be running' : 'Export battlegroup pod logs'}
-            >
-              <Icon name={exportBusy === 'logs-export' ? 'Loader2' : 'Download'} size={14} className={exportBusy === 'logs-export' ? 'animate-spin' : ''} />
-              Battlegroup logs
-            </button>
-            <button
-              className="btn-primary"
-              disabled={!bgReady || exportBusy !== null}
-              onClick={() => { void runExport('operator-logs-export', 'Operator log export') }}
-              title={!bgReady ? 'Battlegroup must be running' : 'Export operator pod logs'}
-            >
-              <Icon name={exportBusy === 'operator-logs-export' ? 'Loader2' : 'Download'} size={14} className={exportBusy === 'operator-logs-export' ? 'animate-spin' : ''} />
-              Operator logs
-            </button>
-          </div>
-          {exportMsg && <p className="basis-full text-xs text-text-muted border-l-2 border-accent pl-2">{exportMsg}</p>}
-          {exportErr && <p className="basis-full text-xs text-danger break-words">{exportErr}</p>}
-        </CollapsibleCard>
       </section>
 
       {vm?.error && (

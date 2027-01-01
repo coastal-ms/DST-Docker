@@ -65,6 +65,9 @@ def saved_mounts(state, engine):
                            'VolumeOptions':{'Subpath':'UserSettings'}})
     if not any(m['Target'] == '/srv' for m in mounts):
         raise ValueError('Prepare Hagga Basin saved files before the file browser.')
+    if engine.has_map_settings_directory(state['services']['game-1']['id'], project):
+        mounts.append({'Type': 'volume', 'Source': 'dst-'+project+'-game-1-saved',
+                       'Target': '/srv/MapSettings', 'VolumeOptions': {'Subpath': 'UserSettings/.dst-map-settings'}})
     return mounts
 
 
