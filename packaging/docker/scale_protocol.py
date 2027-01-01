@@ -6,7 +6,7 @@ installation's fixed map catalogue and replica/partition fields are writable.
 import copy
 import re
 import configparser
-from director_settings import hagga_transfer_instancing
+from director_settings import hagga_transfer_instancing, instancing_mode
 
 
 def classic_automatic_maps(source):
@@ -22,7 +22,8 @@ def resource_name(world,map_name):
 def desired_partitions(state,map_info):
     targets=state.get('mapTargets',{})
     return [partition for index,partition in enumerate(map_info['partitions'])
-            if targets.get('game-'+str(partition),'running' if index<map_info['initialReplicas'] else 'stopped')=='running']
+            if partition not in map_info.get('disabledPartitions', ())
+            and targets.get('game-'+str(partition),'running' if index<map_info['initialReplicas'] else 'stopped')=='running']
 
 
 def scale_resource(state,map_info):
@@ -70,6 +71,8 @@ def parse_patch(state,name,patch):
         raise ValueError('Invalid map scaling values.')
     if len(set(partitions))!=len(partitions) or replicas!=len(partitions) or any(value not in map_info['partitions'] for value in partitions):
         raise ValueError('Replica and partition selection must match the installed map.')
+    if set(partitions).intersection(map_info.get('disabledPartitions', ())):
+        raise ValueError('The selected Deep Desert partition is disabled.')
     return map_info,partitions
 
 
@@ -77,6 +80,10 @@ def native_director_ini(source,plan,pins=None,modes=None):
     """Enable the stock demand scaler and retain explicit per-map warm floors."""
     if any(row['map']=='Survival_1' for row in plan['maps']):
         source=hagga_transfer_instancing(source)
+    desert = next((row for row in plan['maps'] if row['map'] == 'DeepDesert_1' and len(row['partitions']) > 1), None)
+    fixed_desert = desert and len(desert['partitions']) - len(desert.get('disabledPartitions', ())) > 1
+    if desert:
+        source = instancing_mode(source, 'DeepDesert_1', 'Dimension' if fixed_desert else 'ClassicalInstancing')
     pins=pins or {};lines=source.splitlines();sections={};current=None
     for index,line in enumerate(lines):
         match=re.fullmatch(r'\s*\[\s*([^\]]+?)\s*\]\s*',line)
@@ -85,9 +92,11 @@ def native_director_ini(source,plan,pins=None,modes=None):
     replacements={};additions={};extra=[]
     for row in plan['maps']:
         name=row['map'];floor=sum(1 for index,partition in enumerate(row['partitions'])
-            if pins.get('game-'+str(partition),index<row['initialReplicas']))
+            if partition not in row.get('disabledPartitions', ()) and pins.get('game-'+str(partition),index<row['initialReplicas']))
         disabled=(modes or {}).get(name)=='disabled'
         desired={'EnableAutomaticInstanceScaling':'false' if disabled else 'true','MinServers':'0' if disabled else str(floor),'NumExtraServers':'0'}
+        if desert and name == 'DeepDesert_1':
+            desired['EnforceSameHomeDimensionForAll'] = 'false' if fixed_desert else 'true'
         indexes=sections.get(name)
         if indexes is None:extra+=['','[ '+name+' ]']+[key+'='+value for key,value in desired.items()];continue
         found=set()

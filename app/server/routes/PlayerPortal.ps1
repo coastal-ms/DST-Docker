@@ -9,7 +9,7 @@ Register-DuneRoute -Method GET -Path '/api/player-portal/status' -Handler {
             $state = if ($ready) { 'Ready' } elseif ($phase -in @('Failed','Error','CrashLoopBackOff')) { 'Error' } elseif ($phase -in @('Stopped','Completed','Succeeded')) { 'Stopped' } else { 'Starting' }
             $players = 0
             [void][int]::TryParse([string]$_.players, [ref]$players)
-            @{ map=[string]$_.map; state=$state; ready=$ready; players=[math]::Max(0,$players) }
+            @{ map=[string]$_.map; partitionId=$_.partitionId; displayName=[string]$_.sietchName; state=$state; ready=$ready; players=[math]::Max(0,$players) }
         })
         Write-DuneJson -Response $res -Body @{
             available = [bool]$snapshot.available

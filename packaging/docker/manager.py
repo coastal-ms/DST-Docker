@@ -18,7 +18,7 @@ import struct
 from datetime import datetime
 from core_services import director_login_files, service_specs, game_spec
 from engine import Engine, EngineError
-from world_template import HAGGA, DESERT, instance_layout, installed_template, read_template, validate_profile, fresh_partition_sql
+from world_template import HAGGA, DESERT, instance_layout, installed_template, preserve_retail_partition_ids, read_template, validate_profile, fresh_partition_sql
 from game_plan import plan_world, public_plan
 from connection_services import ensure_tls, queue_spec
 from rmq_commands import publish as publish_commands, publish_courier
@@ -87,6 +87,12 @@ def project_state():
 def save(state): atomic(STATE / 'project.json', json.dumps(state))
 
 
+def publish_atlas_partition_names(state):
+    names = {str(game['partition']): game['sietchName']
+             for game in (state.get('worldPlan') or {}).get('games', ()) if game.get('sietchName')}
+    atomic(CONFIG / 'docker-atlas-partition-names.json', json.dumps(names), 0o640, 10001)
+
+
 def assets_state():
     try:
         state = json.loads(Path('/assets/install-state.json').read_text())
@@ -123,7 +129,11 @@ def observe_backup_jobs(state,engine):
                 report=finished_backup_report(engine,verification['job'],state['id'],'db-verify')
                 valid=observed['State'].get('ExitCode')==0 and report.get('ok') and report.get('name')==entry['name'] and report.get('sha256')==entry.get('sha256') and report.get('verificationDatabaseRemoved') is True
                 verification.update(phase='completed' if valid else 'failed',finishedAt=time.time())
-                if valid:verification['restored']=report['restored']
+                if valid:
+                    verification['restored']=report['restored']
+                    verification.pop('partitionCatalogue',None)
+                    if 'partitionCatalogue' in report:
+                        verification['partitionCatalogue']=report['partitionCatalogue']
                 else:verification['error']=report.get('error','The restore rehearsal failed. The original database was preserved.')
                 changed=True
         exported=entry.get('export')
@@ -169,12 +179,14 @@ def public_state(state, engine, *, observe=True):
         connections.append(row)
     services=[]
     initial={partition for item in state.get('worldPlan',{}).get('maps',[]) for partition in item['partitions'][:item['initialReplicas']]}
+    disabled_components = {f"game-{game['partition']}" for game in (state.get('worldPlan') or {}).get('games', ())
+                           if game.get('disabled')}
     for component,entry in state.get('services',{}).items():
         row={'component':component,'phase':entry['phase']}
         desired=state.get('desiredState','stopped')
         if component.startswith('game-') and desired=='running':
             desired=state.get('mapTargets',{}).get(component,'running' if int(component.removeprefix('game-')) in initial else 'stopped')
-        row['desiredState']=desired
+        row['desiredState']='stopped' if component in disabled_components else desired
         if entry.get('id'):
             observed=engine.assert_owned(entry['id'],state['id'],component)
             row.update(name=observed.get('Name',component).lstrip('/'),state=observed['State']['Status'],exitCode=observed['State'].get('ExitCode'))
@@ -558,8 +570,41 @@ def restore_backup(state,engine,backup_id,confirmation,keep_maintenance=False):
         if entry['phase'] in {'preparing','running'} or entry.get('verification',{}).get('phase') in {'preparing','running'}:
             raise ValueError('Wait for the current backup operation to finish.')
     image=next(tag for entry in assets_state()['images'] if entry['archive']=='battlegroup/server-db-utils.tar' for tag in entry['tags'])
-    partition_sql = '' if keep_maintenance else world_update.partition_upgrade_sql(
-        installed_template(read_template(), state)['partitions'])
+    partition_sql = ''
+    restored_catalogue = None
+    if not keep_maintenance:
+        template = installed_template(read_template(), state)
+        catalogue = backup['verification'].get('partitionCatalogue')
+        if catalogue is None and backup.get('source') == 'import':
+            start_backup(state, engine, backup_id)
+            verification = backup['verification']
+            deadline = time.monotonic() + 3600
+            while verification['phase'] == 'running':
+                if time.monotonic() >= deadline:
+                    raise EngineError('The backup compatibility check is still running. Retry restore when it completes.')
+                observe_backup_jobs(state, engine)
+                if verification['phase'] == 'running':
+                    time.sleep(1)
+            if verification['phase'] != 'completed' or 'partitionCatalogue' not in verification:
+                raise EngineError('The imported backup could not be checked against the installed map assignments.')
+            counts = verification['restored']
+            catalogue = verification['partitionCatalogue']
+        if catalogue is not None:
+            resolved = preserve_retail_partition_ids(template, catalogue)
+            if resolved is not template:
+                previous = state['worldPlan']
+                by_id = {row['id']: row['map'] for row in resolved['partitions']}
+                moved = {f"game-{row['partition']}" for row in previous['games']
+                         if by_id.get(row['partition']) != row['map']}
+                if moved & state.get('services', {}).keys():
+                    raise ValueError('The backup uses different IDs for maps already prepared on this Docker installation. The existing world was preserved.')
+                plan = plan_world(state['id'],state['profile'],resolved,assets_state(),state['database'],
+                                  state.get('mapMemoryOverrides'),state.get('memorySwap'))
+                restored_catalogue = {'partitionPlan': {'sha256': resolved['sha256'], 'rows': resolved['partitions']},
+                                      'worldPlan': plan}
+            template = resolved
+        managed_deserts = set(state.get('mapInstances', {}).get(DESERT, ())[1:])
+        partition_sql = world_update.partition_upgrade_sql(template['partitions'], managed_deserts)
     own=engine.inspect(os.environ['HOSTNAME'])
     volume=next(mount['Name'] for mount in own['Mounts'] if mount.get('Destination')=='/projects' and mount.get('Type')=='volume')
     operation=uuid.uuid4().hex;resume=state.get('desiredState')=='running'
@@ -567,6 +612,8 @@ def restore_backup(state,engine,backup_id,confirmation,keep_maintenance=False):
     record={'id':operation,'backupId':backup_id,'name':backup['name'],'phase':'stopping','resume':resume,'startedAt':time.time(),
             'beforeName':before,'image':image,'stateVolume':volume,'keepMaintenance':keep_maintenance,
             'updateStagedSchema':not keep_maintenance}
+    if restored_catalogue is not None:
+        record['restoredCatalogue']=restored_catalogue
     state['restore']=record;save(state)
     atomic(CONFIG/'docker-maintenance.json',json.dumps({'active':True,'operation':operation}),0o640,10001)
     try:stop_services(state,engine)
@@ -630,7 +677,12 @@ def finish_restore(state,engine):
         entry=report['beforeBackup'];state.setdefault('backups',{})[uuid.uuid4().hex]={
             'name':entry['name'],'sha256':entry['sha256'],'bytes':entry['bytes'],'phase':'completed',
             'createdAt':record['startedAt'],'finishedAt':time.time(),'purpose':'before-restore'}
-    record['phase']='completed' if report.get('ok') else 'failed';save(state)
+    record['phase']='completed' if report.get('ok') else 'failed'
+    if report.get('ok') and record.get('restoredCatalogue') and not record.get('catalogueApplied'):
+        state.update(record['restoredCatalogue'])
+        state['scaleRevision'] = state.get('scaleRevision', 0) + 1
+        record['catalogueApplied'] = True
+    save(state)
     if not record.get('keepMaintenance'):atomic(CONFIG/'docker-maintenance.json',json.dumps({'active':False,'operation':record['id']}),0o640,10001)
     if record['resume']:start_services(state,engine)
     if not report.get('ok'):raise EngineError(report.get('error','Restore failed.'))
@@ -904,7 +956,8 @@ def configure_instances(state, engine, request):
     games = [g for g in previous['games'] if g['map'] in (HAGGA, DESERT)]
     if request.get('previous') != [[g['partition'], g.get('sietchName','')] for g in games]:
         raise ValueError('Map instances changed. Refresh and review the names again.')
-    layout = instance_layout(previous, request.get('names'), request.get('deserts'))
+    layout = instance_layout(previous, request.get('names'), request.get('deserts'),
+                             request.get('desertNames'), request.get('disabledDeserts'))
     template = installed_template(read_template(), {**state, 'mapInstances': layout})
     if template['sha256'] != previous['templateSha256'] or not state.get('partitionPlan',{}).get('rows'):
         raise ValueError('Finish the installed world update before adding instances.')
@@ -926,6 +979,7 @@ def configure_instances(state, engine, request):
                  partitionPlan={'sha256':template['sha256'],'rows':template['partitions']})
     state['scaleRevision'] = state.get('scaleRevision',0) + 1
     save(state)
+    publish_atlas_partition_names(state)
     return {'saved':True}
 
 
@@ -961,16 +1015,20 @@ def prepare_game_partition(state, engine, partition):
 
 def apply_sietch_name(state, engine, partition):
     layout = state.get('mapInstances')
-    if not layout or partition not in layout[HAGGA]:
+    game = next((row for row in state['worldPlan'].get('games', ()) if row['partition'] == partition), None)
+    if game is None or game['map'] not in (HAGGA, DESERT, 'Overmap', 'PolarCap_1'):
         return
     component = f'game-{partition}'
     entry = state['services'][component]
     if engine.assert_owned(entry['id'],state['id'],component)['State']['Status'] not in ('created','exited'):
         return
-    name = layout['names'][layout[HAGGA].index(partition)]
-    engine.upload_component_files(entry['id'],state['id'],component,{
-        'dst-game.sh':{'data':Path('/opt/dst-manager/native-game.sh').read_bytes(),'mode':0o555},
-        'dst-sietch':{'data':name.encode(),'mode':0o444}})
+    files = {'dst-game.sh':{'data':Path(__file__).with_name('native-game.sh').read_bytes(),'mode':0o555}}
+    if game['map'] == 'Overmap':
+        direct = state.get('directDeepDesert', False)
+        files['dst-direct-deep-desert'] = {'data': b'1' if direct else b'0', 'mode':0o444}
+    elif layout and game['map'] in (HAGGA, DESERT):
+        files['dst-sietch'] = {'data':game.get('sietchName','').encode(),'mode':0o444}
+    engine.upload_component_files(entry['id'],state['id'],component,files)
 
 
 def startup_map_limits(state, plan):
@@ -979,6 +1037,8 @@ def startup_map_limits(state, plan):
         if state.get('mapModes', {}).get(row['map']) == 'disabled':
             continue
         for index, partition in enumerate(row['partitions']):
+            if partition in row.get('disabledPartitions', ()):
+                continue
             default = 'running' if index < row['initialReplicas'] else 'stopped'
             if state.get('mapTargets', {}).get(f'game-{partition}', default) == 'running':
                 limits[partition] = row['memoryBytes']
@@ -1063,16 +1123,25 @@ def repair_startup_partitions(state, engine):
     command = ['psql','-X','-U','dune','-d','dune','-v','ON_ERROR_STOP=1','-t','-A','-c']
     database = state['database']['id']
     actual = json.loads(engine.exec_internal(database,state['id'],'postgres',command+[
-        "SELECT coalesce(json_agg(json_build_array(partition_id,map,dimension_index)),'[]') FROM dune.world_partition"]))
-    by_id = {identifier: (name, dimension) for identifier, name, dimension in actual}
+        "SELECT coalesce(json_agg(json_build_array(partition_id,map,dimension_index,blocked)),'[]') FROM dune.world_partition"]))
+    by_id = {identifier: (name, dimension) for identifier, name, dimension, _ in actual}
     expected = {row['id']: (row['map'], row['dimension']) for row in rows}
     missing = expected.keys() - by_id.keys()
     unexpected = {by_id[identifier] for identifier in by_id.keys() - expected.keys()}
     if (any(by_id[identifier] != expected[identifier] for identifier in by_id.keys() & expected.keys())
             or any(expected[identifier] in unexpected for identifier in missing)):
         raise ValueError('Existing map partition assignments conflict with the installed world.')
-    if missing:
-        engine.exec_internal(database,state['id'],'postgres',command+[world_update.partition_upgrade_sql(rows)])
+    managed_deserts = set(state.get('mapInstances', {}).get(DESERT, ())[1:])
+    if missing or managed_deserts:
+        engine.exec_internal(database,state['id'],'postgres',command+[world_update.partition_upgrade_sql(rows, managed_deserts)])
+    # A portable restore can retain disabled Deep Deserts outside the Docker
+    # plan. Director may still advertise these saved rows in the picker.
+    desert_states = {identifier: blocked for identifier, name, _, blocked in actual if name == DESERT}
+    desert_states.update({row['id']: row.get('blocked', False) for row in rows
+                          if row['map'] == DESERT and (row['id'] in missing or row['id'] in managed_deserts)})
+    configured = {row['id'] for row in rows if row['map'] == DESERT}
+    enabled = {identifier for identifier, blocked in desert_states.items() if not blocked}
+    state['directDeepDesert'] = len(desert_states) > 1 and len(enabled) == 1 and enabled <= configured
 
 
 def memory_policy(state):
@@ -1303,6 +1372,8 @@ def prepare_map_observers(state,engine):
     for game in (state.get('worldPlan') or {}).get('games', []):
         if game['map'] == 'PolarCap_1':
             targets[game['partition']] = 'PolarCap_1'
+        elif game['map'] in (HAGGA, DESERT) and not game.get('disabled'):
+            targets[game['partition']] = None
     # Resize existing readers before starting additional readers. A change
     # in viewer count never creates a reader or changes the CPU pool.
     active={}
@@ -1341,7 +1412,7 @@ def control_map(state,engine,partition,running,force=False,automatic=False):
     if not game:raise ValueError('This partition is not in the installed world catalogue.')
     component='game-'+str(partition);entry=state.get('services',{}).get(component)
     map_info=next(row for row in plan['maps'] if row['map']==game['map'])
-    if running and state.get('mapModes',{}).get(game['map'])=='disabled':
+    if running and (game.get('disabled') or state.get('mapModes',{}).get(game['map'])=='disabled'):
         raise ValueError('This map is disabled. Choose another mode before starting it.')
     def manual_floor():
         if not automatic:
@@ -1585,7 +1656,9 @@ def set_map_floor(state,engine,map_name,enabled,allow_initial=False,*,confirm=Tr
     if len(maps)!=1:raise ValueError('This map does not have a configurable warm floor.')
     policy=map_policy(state,engine)
     pins=dict(state.get('manualPins',{}))
-    for partition in maps[0]['partitions']:pins['game-'+str(partition)]=enabled
+    available = [partition for partition in maps[0]['partitions'] if partition not in maps[0].get('disabledPartitions', ())]
+    for partition in available:
+        pins['game-'+str(partition)]=enabled
     config=native_director_ini(policy['ini'],state['worldPlan'],pins,state.get('mapModes'))
     engine.upload_component_files(state['services']['director']['id'],state['id'],'director',{
         'Tools/Battlegroups/Director/BattlegroupDirector/director_config.ini':{'data':config}})
@@ -1593,11 +1666,11 @@ def set_map_floor(state,engine,map_name,enabled,allow_initial=False,*,confirm=Tr
     scaler=state.get('scaler',{})
     director=state['services']['director']['id']
     if scaler.get('phase')=='prepared' and engine.assert_owned(director,state['id'],'director')['State']['Status']=='running':
-        floor=len(maps[0]['partitions']) if enabled else 0
+        floor=len(available) if enabled else 0
         if confirm:engine.set_director_floor(scaler['id'],director,state['id'],map_name,floor)
         else:engine.set_director_floor(scaler['id'],director,state['id'],map_name,floor,confirm=False)
-    return {'map':map_name,'enabled':enabled,'minServers':len(maps[0]['partitions']) if enabled else 0,
-            'availablePartitions':len(maps[0]['partitions'])}
+    return {'map':map_name,'enabled':enabled,'minServers':len(available) if enabled else 0,
+            'availablePartitions':len(available)}
 
 
 def set_party_sharing(state,engine,map_name,shared):
@@ -1760,6 +1833,8 @@ def queue_follow_overmap_starts(state,engine,rows):
     partitions=[]
     for row in rows:
         for partition in row['partitions']:
+            if partition in row.get('disabledPartitions', ()):
+                continue
             component='game-'+str(partition);entry=state.get('services',{}).get(component)
             running=bool(entry and engine.assert_owned(entry['id'],state['id'],component)['State']['Status']=='running')
             if not running or state.get('mapTargets',{}).get(component)!='running':partitions.append(partition)
@@ -1870,6 +1945,25 @@ def stop_services(state,engine):
         if entry.get('id'):engine.lifecycle(entry['id'],state['id'],'stop')
     if state.get('scaler',{}).get('id'):engine.lifecycle(state['scaler']['id'],state['id'],'stop')
     return public_state(state,engine)
+
+
+def restart_services(state, engine):
+    validate_connection_plan(state)
+    was_running = state.get('desiredState') == 'running'
+    try:
+        stop_services(state, engine)
+    except (EngineError, OSError, ValueError) as error:
+        # Restore the same configuration only after every game has exited.
+        # A partially stopped world still needs operator attention.
+        games = [(name, entry) for name, entry in state.get('services', {}).items()
+                 if name.startswith('game-') and entry.get('id')]
+        if not was_running or not games or any(
+                engine.assert_owned(entry['id'], state['id'], name)['State']['Status'] not in {'created', 'exited'}
+                for name, entry in games):
+            raise
+        start_services(state, engine)
+        raise ValueError(f'Shutdown failed. DST started the previous battlegroup configuration. {error}') from error
+    start_services(state, engine)
 
 
 def refresh_game_adapters(state,engine):
@@ -2109,10 +2203,7 @@ def run_operation(state,engine,request):
         elif action=='services.start':start_services(state,engine,publish_gateway=request.get('publishGateway',True))
         elif action=='services.stop':stop_services(state,engine)
         elif action=='services.restart':
-            # Reject genuine plan conflicts before taking a healthy world down.
-            validate_connection_plan(state)
-            stop_services(state,engine)
-            start_services(state,engine)
+            restart_services(state,engine)
         elif action in {'maps.start','maps.stop'}:control_map(state,engine,request.get('partition'),action=='maps.start',request.get('force',False))
         elif action=='maps.restart':state['operation']['result']=restart_map(state,engine,request.get('partition'),request.get('force',False))
         elif action=='maps.observers.prepare':prepare_map_observers(state,engine)
@@ -2355,8 +2446,8 @@ def dispatch(request, engine=None, *, resume_running_only=False):
             game=next(row for row in state['worldPlan']['games'] if str(row['partition'])==target)
             if not re.fullmatch(r'(?:Survival|DeepDesert|PolarCap)_[1-9][0-9]*',game.get('map','')):
                 raise ValueError('Gameplay settings can be scoped only to Hagga Basin, Polar Sink, and Deep Desert maps. Use Global defaults for the shared file.')
-            if request.get('file') != 'server':
-                raise ValueError('Per-map settings support only Custom Server Settings. Use Global for Game.ini and Engine.ini.')
+            if request.get('file') not in ('server','game'):
+                raise ValueError('Per-map settings support Custom Server Settings and Security Zones.')
             payload={key:request.get(key) for key in ('target','file','revision','raw','inherit') if key in request}
             payload['action']='maps.read' if action.endswith('.read') else 'maps.write'
             entry=state.get('services',{}).get('game-'+target)
@@ -2515,12 +2606,14 @@ def resume_requested_services(engine):
                 return False
             if state.get('operation',{}).get('phase') not in {None,'completed'}:
                 return False
-            initial={p for row in state['worldPlan']['maps'] for p in row['partitions'][:row['initialReplicas']]}
+            initial = {p for row in state['worldPlan']['maps'] for p in row['partitions'][:row['initialReplicas']]}
+            disabled = {p for row in state['worldPlan']['maps'] for p in row.get('disabledPartitions', ())}
             required=[(name,row) for name,row in state.get('connections',{}).items()]
             for name,row in state['services'].items():
                 if name.startswith('game-'):
-                    default='running' if int(name[5:]) in initial else 'stopped'
-                    if state.get('mapTargets',{}).get(name,default)!='running':continue
+                    partition = int(name[5:])
+                    default = 'running' if partition in initial else 'stopped'
+                    if partition in disabled or state.get('mapTargets',{}).get(name,default)!='running':continue
                 required.append((name,row))
             if all(engine.assert_owned(row['id'],state['id'],name)['State']['Status']=='running' for name,row in required):
                 # During an upgrade, game processes can outlive the old
@@ -2542,6 +2635,7 @@ def resume_requested_services(engine):
 
 if __name__ == '__main__':
     recovered=project_state()
+    publish_atlas_partition_names(recovered)
     restoring=False
     updating=False
     restarting_world=False

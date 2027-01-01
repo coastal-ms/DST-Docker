@@ -53,6 +53,11 @@ class GamePlanTests(unittest.TestCase):
             with self.assertRaises(ValueError):instance_layout(plan,names,2)
         with self.assertRaises(ValueError):instance_layout(plan,request['names'],1)
         self.assertEqual(instance_layout(plan,['A','B','C'],2)['Survival_1'],[1,100,102])
+        layout=instance_layout(plan,request['names'],2,{'101':'Far Desert'},[101])
+        state['mapInstances']=layout
+        named=plan_world(self.project,self.profile,installed_template(self.template,state),self.assets,self.database)
+        self.assertEqual(next(g for g in named['games'] if g['partition']==101)['sietchName'],'Far Desert')
+        self.assertNotIn(101,manager.startup_map_limits(state,named))
 
     def test_explicit_map_memory_survives_a_fresh_world_plan_without_changing_stock_defaults(self):
         plan=plan_world(self.project,self.profile,self.template,self.assets,self.database,{'Survival_1':16*1024**3})

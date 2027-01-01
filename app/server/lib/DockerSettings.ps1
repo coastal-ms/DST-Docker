@@ -96,16 +96,20 @@ function Get-DuneDockerMapSettings {
         if([string]$game.map -cnotmatch '^(?:Survival|DeepDesert|PolarCap)_[1-9][0-9]*$'){continue}
         $name=switch([string]$game.map){'Survival_1'{'Hagga Basin'};'Overmap'{'Overmap'};'SH_Arrakeen'{'Arrakeen'};'SH_HarkoVillage'{'Harko Village'};'DeepDesert_1'{'Deep Desert'};default{([string]$game.map -replace '^(CB_Story_|DLC_Story_)','') -replace '_',' '}}
         if([string]$game.map -match '^Survival_'){$name='Hagga Basin'}elseif([string]$game.map -match '^DeepDesert_'){$name='Deep Desert'}elseif([string]$game.map -match '^PolarCap_'){$name='Polar Sink'}
+        if($game.sietchName){$name=[string]$game.sietchName}
         @{id=[string]$game.partition;map=[string]$game.map;label="$name - partition $($game.partition)"}
     })
     if(-not $Target){return @{targets=$targets}}
     if($Target -cnotin @($targets|ForEach-Object {$_.id})){throw 'Choose Global defaults, a Hagga, Polar Sink, or Deep Desert map.'}
-    if($Target -cne 'global' -and $File -ne 'server'){throw 'Per-map settings support only Custom Server Settings. Use Global for Game.ini and Engine.ini.'}
+    if($Target -cne 'global' -and $File -cnotin @('server','game')){throw 'Per-map settings support Custom Server Settings and Security Zones.'}
     $reply=Invoke-DuneDockerManager -Request @{action='map-settings.read';target=$Target;file=$File}
     if(-not $reply.ok){throw $reply.error}
     $fields=@(Get-DuneDockerMapSettingFields -File $File -Raw ([string]$reply.data.raw))
     $parentValues = @{}
-    if($Target -ne 'global' -and $File -eq 'server' -and $null -ne $reply.data['globalRaw']){
+    if($Target -ne 'global' -and $File -eq 'game'){
+        $fields=@($fields|Where-Object key -eq 'm_bAreSecurityZonesEnabled')
+    }
+    if($Target -ne 'global' -and $null -ne $reply.data['globalRaw']){
         foreach($rule in Get-DuneDockerMapSettingFields -File $File -Raw ([string]$reply.data.globalRaw)){
             $parentValues[$rule.key] = [string]$rule.value
         }
@@ -113,6 +117,7 @@ function Get-DuneDockerMapSettings {
     foreach($field in $fields){
         if($parentValues.ContainsKey($field.key)){ $field.globalValue = [string]$parentValues[$field.key] }
         $field.mapOverride = $field.key -in @($reply.data['overrideKeys'])
+        if($Target -ne 'global' -and $File -eq 'game' -and -not $field.mapOverride){$field.value=''}
     }
     return @{targets=$targets;target=$Target;file=$File;revision=$reply.data.revision;raw=$reply.data.raw;
         overridden=$reply.data.overridden;pendingRestart=$reply.data.pendingRestart;adapterReady=$reply.data.adapterReady;running=$reply.data.running;
@@ -223,7 +228,7 @@ function Save-DuneDockerMapSettings {
             $raw=ConvertTo-DuneIniManaged -Raw $raw -Updates $updates -QuotedKeys (Get-DuneGameConfigQuotedKeys)
         }
     }
-    if ($Request.file -eq 'game' -and -not $Request.inherit) {
+    if ($Request.target -eq 'global' -and $Request.file -eq 'game' -and -not $Request.inherit) {
         $raw = Complete-DuneDockerLandclaimSettings -Raw $raw -Updates $updates -Ip docker
     }
     $reply=Invoke-DuneDockerManager -Request @{action='map-settings.write';target=$Request.target;file=$Request.file;

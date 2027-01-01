@@ -53,5 +53,20 @@ class ScalingTests(unittest.TestCase):
         self.assertIn('Overmap=SingleServer\nSurvival_1=Dimension ; keep note\nSH_Arrakeen=ClassicalInstancing\n', result)
         self.assertEqual(native_director_ini(result, plan), result)
 
+    def test_deep_desert_switches_to_stock_mode_and_rejects_a_disabled_partition(self):
+        desert = {'map':'DeepDesert_1','partitions':[8,101],'initialReplicas':0}
+        self.maps.append(desert)
+        self.state['mapTargets'] = {'game-8':'running','game-101':'running'}
+        source = '[ InstancingModes ]\nDeepDesert_1=ClassicalInstancing\n'
+        fixed = native_director_ini(source,self.state['worldPlan'])
+        self.assertIn('DeepDesert_1=Dimension', fixed)
+        desert['disabledPartitions'] = [101]
+        stock = native_director_ini(fixed,self.state['worldPlan'])
+        self.assertIn('DeepDesert_1=ClassicalInstancing',stock)
+        self.assertEqual(scale_resource(self.state,desert)['spec']['partitions'],[8])
+        patch = [{'op':'replace','path':'/spec/partitions','value':[101]}]
+        with self.assertRaisesRegex(ValueError, 'disabled'):
+            parse_patch(self.state,'sh-fixture-deepdesert-1',patch)
+
 
 if __name__=='__main__':unittest.main()

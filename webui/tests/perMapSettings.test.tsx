@@ -92,11 +92,17 @@ describe('Per-map settings', () => {
     expect(screen.queryByRole('option',{name:'Overmap'})).toBeNull()
     expect(screen.queryByRole('option',{name:'Arrakeen'})).toBeNull()
   })
-  it('defaults to Global and only offers Game and Engine there', async () => {
+  it('offers Security Zones for a map and defaults to Global without a selected map', async () => {
     setup(); const first = render(<PerMapSettings initialTarget="8" />)
     await screen.findByLabelText('Gathering Amount')
-    expect(screen.getByLabelText('Settings file')).toBeDisabled()
-    expect(screen.getByLabelText('Settings file').querySelectorAll('option')).toHaveLength(1)
+    const mapFiles = screen.getByLabelText('Settings file')
+    expect(mapFiles).toBeEnabled()
+    expect(Array.from(mapFiles.querySelectorAll('option'), option => option.textContent))
+      .toEqual(['Custom Server Settings', 'Security Zones'])
+    fireEvent.change(mapFiles, { target: { value: 'game' } })
+    await waitFor(() => expect(api).toHaveBeenCalledWith(
+      expect.stringContaining('target=8&file=game'),
+    ))
     first.unmount(); render(<PerMapSettings />)
     await screen.findByLabelText('Gathering Amount')
     expect(screen.getByLabelText('Map')).toHaveValue('global')

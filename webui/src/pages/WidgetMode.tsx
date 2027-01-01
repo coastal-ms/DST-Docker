@@ -7,7 +7,7 @@ import { SoloLiveMap } from '../components/solo/SoloLiveMap'
 
 const SoloSeedMap = lazy(() => import('./WickMaps').then(module => ({ default: module.WickMaps })))
 
-export type WidgetSnapshot = { observedAt: string; maps: { map: string; ready: boolean; alive: boolean }[] }
+export type WidgetSnapshot = { observedAt: string; maps: { map: string; partitionId?: number; displayName?: string; ready: boolean; alive: boolean }[] }
 
 export default function WidgetMode({ soloOnly = false }: { soloOnly?: boolean }) {
   const navigate = useNavigate()
@@ -53,8 +53,8 @@ export default function WidgetMode({ soloOnly = false }: { soloOnly?: boolean })
     </header>
     {soloOnly ? <><SoloLiveMap connectionToken="widget" /><Suspense fallback={<p>Loading Solo map...</p>}><SoloSeedMap embedded solo compact /></Suspense></> : <>
     <table className="w-full text-left text-sm"><thead className="text-text-muted"><tr><th>Map</th><th>State</th></tr></thead>
-      <tbody>{snapshot?.maps.map((m, i) => <tr key={`${m.map}-${i}`} className="border-t border-border">
-        <td className="py-2 font-semibold">{mapLabel(m.map)}</td>
+      <tbody>{snapshot?.maps.map((m, i) => <tr key={`${m.map}-${m.partitionId ?? i}`} className="border-t border-border">
+        <td className="py-2 font-semibold">{m.displayName || mapLabel(m.map)}{m.partitionId && !m.displayName?.endsWith(`Partition ${m.partitionId}`) ? ` (partition ${m.partitionId})` : ''}</td>
         <td className={error ? 'text-text-muted' : m.ready && m.alive ? 'text-success' : 'text-warning'}>{error ? 'Unknown' : m.ready && m.alive ? 'Ready' : 'Unavailable'}</td>
       </tr>)}</tbody>
     </table>

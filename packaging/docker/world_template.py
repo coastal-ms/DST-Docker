@@ -82,14 +82,15 @@ HAGGA = 'Survival_1'
 DESERT = 'DeepDesert_1'
 
 
-def instance_layout(plan, names, deserts):
+def instance_layout(plan, names, deserts, desert_names=None, disabled_deserts=None):
     if (not isinstance(names, list) or not 1 <= len(names) <= 6 or
             type(deserts) is not int or not 1 <= deserts <= 6):
         raise ValueError('Choose one to six Hagga Basin and Deep Desert instances.')
-    if any(not isinstance(n, str) or not re.fullmatch(r'[\w][\w .-]{0,39}', n)
+    if any(not isinstance(n, str) or (n and not re.fullmatch(r'[\w][\w .-]{0,39}', n))
            or n != n.strip() for n in names):
         raise ValueError('Use 1–40 letters, numbers, spaces, dots, underscores or hyphens per Sietch.')
-    if len({n.casefold() for n in names}) != len(names):
+    supplied = [n.casefold() for n in names if n]
+    if len(set(supplied)) != len(supplied):
         raise ValueError('Give each Sietch a different name.')
     # Reserve space for future stock maps. Never renumber or delete a saved partition.
     next_id = max(99, max(g['partition'] for g in plan['games'])) + 1
@@ -103,6 +104,26 @@ def instance_layout(plan, names, deserts):
             next_id += 1
         layout[name] = ids
     layout['names'] = names
+    desert_ids = layout[DESERT]
+    if desert_names is None:
+        desert_names = {str(game['partition']): game['sietchName'] for game in plan['games']
+                        if game['map'] == DESERT and game.get('sietchName')}
+    if (not isinstance(desert_names, dict)
+            or desert_names.keys() - {str(game['partition']) for game in plan['games'] if game['map'] == DESERT}
+            or any(not isinstance(name, str) or name != name.strip() or
+                   (name and not re.fullmatch(r'[\w][\w .-]{0,39}', name)) for name in desert_names.values())):
+        raise ValueError('Enter valid names for existing Deep Desert partitions.')
+    if disabled_deserts is None:
+        disabled_deserts = [game['partition'] for game in plan['games']
+                            if game['map'] == DESERT and game.get('disabled')]
+    if (not isinstance(disabled_deserts, list)
+            or any(type(value) is not int or value not in desert_ids[1:] for value in disabled_deserts)
+            or len(set(disabled_deserts)) != len(disabled_deserts)):
+        raise ValueError('Only an additional Deep Desert partition can be disabled.')
+    if desert_names:
+        layout['desertNames'] = {key: value for key, value in desert_names.items() if value}
+    if disabled_deserts:
+        layout['disabledDeserts'] = disabled_deserts
     return layout
 
 
@@ -123,15 +144,18 @@ def with_instances(template, layout):
         for dimension, identifier in enumerate(ids[1:], 1):
             if any(row['id'] == identifier for row in result['partitions']):
                 raise ValueError('A map ID is already allocated. Existing saves were preserved.')
-            group['partitions'].append(dict(group['partitions'][0], id=identifier, dimension=dimension))
-            result['partitions'].append(dict(base[0], id=identifier, dimension=dimension))
+            blocked = name == DESERT and identifier in layout.get('disabledDeserts', [])
+            group['partitions'].append(dict(group['partitions'][0], id=identifier, dimension=dimension, disable=blocked))
+            result['partitions'].append(dict(base[0], id=identifier, dimension=dimension, blocked=blocked))
         if name == HAGGA:
             item.update(replicas=len(ids), partitions=ids[:])
             for row in result['partitions']:
                 if row['map'] == name:
                     row['sietchName'] = layout['names'][row['dimension']]
-        elif len(ids) > 1:
-            result.setdefault('mapInstancingModes', {})[name] = 'ClassicalInstancing'
+        else:
+            for row in result['partitions']:
+                if row['map'] == DESERT and (saved := layout.get('desertNames', {}).get(str(row['id']))):
+                    row['sietchName'] = saved
     return result
 
 

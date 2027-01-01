@@ -157,7 +157,10 @@ def main():
             partition_sql=Path('/tmp/dst-partition-upgrade.sql')
             if partition_sql.is_file():
                 checkpoint(result,'reconciling-staged-partitions')
-                run('psql','-X','-d',stage,'-v','ON_ERROR_STOP=1','-f',str(partition_sql))
+                try:
+                    run('psql','-X','-d',stage,'-v','ON_ERROR_STOP=1','-f',str(partition_sql))
+                except RuntimeError as error:
+                    raise RuntimeError('The staged backup could not be reconciled with the installed map catalogue. The active world was preserved.') from error
                 reconciled=counts(stage)
                 if (reconciled['partitions']<restored['partitions']
                         or any(reconciled[key]!=restored[key] for key in ('players','duneTables','duneViews'))):

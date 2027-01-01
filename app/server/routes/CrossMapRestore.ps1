@@ -29,6 +29,7 @@ FROM functions;
 
     $enabled = $row['enabled'] -eq 't'
     $applied = $false
+    $updateAvailable = $false
     if ($enabled) {
         # Match the patch transaction search path so pg_get_functiondef renders the same type names.
         $receipt = Invoke-DuneSqlQuery -Ip $Ip -ReadOnly $true -TimeoutSec 15 -MaxRows 1 -Sql @'
@@ -40,13 +41,21 @@ SELECT count(*) = 2 AND coalesce(bool_and(
         function_oid IN (to_regprocedure('dune.base_backup_get_available_backups(bigint)'), to_regprocedure('dune.base_backup_get_data(bigint)'))
         AND pg_get_functiondef(function_oid) = applied_sql
     ) IS TRUE ELSE false END
-), false) AS applied
+), false) AS applied,
+coalesce(bool_or(
+    strpos(applied_sql, '.dimension_index = destination.dimension_index') = 0 OR
+    strpos(applied_sql, CASE WHEN function_oid = to_regprocedure('dune.base_backup_get_available_backups(bigint)')
+        THEN '.dimension_index = a.dimension_index'
+        ELSE '.dimension_index = source.dimension_index' END) = 0
+), false) AS update_available
 FROM definition_context CROSS JOIN dune.dst_cross_map_restore;
 '@
         if (-not $receipt.ok) { throw $receipt.error }
-        $applied = (ConvertTo-DuneRowMaps -Result $receipt)[0]['applied'] -eq 't'
+        $receiptRow = (ConvertTo-DuneRowMaps -Result $receipt)[0]
+        $applied = $receiptRow['applied'] -eq 't'
+        $updateAvailable = $applied -and $receiptRow['update_available'] -eq 't'
     }
-    @{ok=$true; available=$true; enabled=$enabled; applied=$applied; supported=($row['compatible'] -eq 't' -and ($applied -or $row['stock'] -eq 't'))}
+    @{ok=$true; available=$true; enabled=$enabled; applied=$applied; updateAvailable=$updateAvailable; supported=($row['compatible'] -eq 't' -and ($applied -or $row['stock'] -eq 't'))}
 }
 
 function Invoke-DuneDockerCrossMapRestore {

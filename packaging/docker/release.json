@@ -1,8 +1,8 @@
 {
   "name": "DST Docker",
-  "version": "17.0.7.1",
+  "version": "17.0.8",
   "repository": "coastal-ms/DST-Docker",
-  "tag": "v17.0.7.1",
+  "tag": "v17.0.8",
   "distribution": "source",
   "bootstrap": "bootstrap.sh"
 }

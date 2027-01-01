@@ -59,6 +59,10 @@ def main():
             counts=json.loads(report)
             if counts['duneTables']<=0:raise ValueError('The restored backup has no game schema.')
             if digest(target)!=expected:raise ValueError('The backup changed during the restore rehearsal.')
+            catalogue=run('psql','-X','-t','-A','-d',verification,'-v','ON_ERROR_STOP=1','-c',
+                          "SELECT coalesce(json_agg(json_build_object('id',partition_id,'map',map,'dimension',dimension_index) ORDER BY partition_id),'[]') FROM dune.world_partition",
+                          capture=True)
+            result['partitionCatalogue']=json.loads(catalogue)
             # Only the generated verification DB is removed after success.
             # A failed rehearsal is retained for investigation, never swapped.
             if not retain:run('dropdb',verification)

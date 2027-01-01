@@ -383,15 +383,35 @@ class ManagerTests(unittest.TestCase):
         state = {'id': 'a'*32, 'database': {'id': 'db'}, 'worldPlan': {'templateSha256': 'fixture'},
                  'partitionPlan': {'sha256': 'fixture', 'rows': rows}}
         engine = Mock(spec=manager.Engine)
-        engine.exec_internal.return_value = '[[1,"Survival_1",0]]'
+        engine.exec_internal.return_value = '[[1,"Survival_1",0,false]]'
         manager.repair_startup_partitions(state, engine)
         self.assertIn("VALUES(41,'PolarCap_1'", engine.exec_internal.call_args.args[3][-1])
         self.assertIn("VALUES(99,'FutureMap'", engine.exec_internal.call_args.args[3][-1])
         self.assertIn('ON CONFLICT(partition_id) DO NOTHING', engine.exec_internal.call_args.args[3][-1])
         engine.exec_internal.reset_mock()
-        engine.exec_internal.return_value = '[[1,"Survival_1",0],[41,"PolarCap_1",0],[99,"FutureMap",0]]'
+        engine.exec_internal.return_value = '[[1,"Survival_1",0,false],[41,"PolarCap_1",0,false],[99,"FutureMap",0,false]]'
         manager.repair_startup_partitions(state, engine)
         engine.exec_internal.assert_called_once()
+
+    def test_picker_uses_retained_deep_desert_rows_from_a_restored_world(self):
+        rows = [{'id': 8, 'map': manager.DESERT, 'dimension': 0, 'blocked': False}]
+        state = {'id': 'a'*32, 'database': {'id': 'db'},
+                 'worldPlan': {'templateSha256': 'fixture', 'games': [{'partition': 2, 'map': 'Overmap'}]},
+                 'partitionPlan': {'sha256': 'fixture', 'rows': rows},
+                 'services': {'game-2': {'id': 'overmap'}}}
+        engine = Mock(spec=manager.Engine)
+        engine.assert_owned.return_value = {'State': {'Status': 'exited'}}
+        for saved, expected in (([[8, manager.DESERT, 0, False]], b'0'),
+                                ([[8, manager.DESERT, 0, False], [39, manager.DESERT, 1, True]], b'1'),
+                                ([[8, manager.DESERT, 0, False], [39, manager.DESERT, 1, False]], b'0')):
+            with self.subTest(saved=saved):
+                engine.exec_internal.reset_mock()
+                engine.exec_internal.return_value = json.dumps(saved)
+                manager.repair_startup_partitions(state, engine)
+                manager.apply_sietch_name(state, engine, 2)
+                self.assertEqual(engine.upload_component_files.call_args.args[3]['dst-direct-deep-desert']['data'],
+                                 expected)
+                engine.exec_internal.assert_called_once()
 
     def test_existing_director_gets_a_stable_private_signing_secret_before_start(self):
         engine=Mock(spec=manager.Engine)
